@@ -102,8 +102,7 @@ const categories: AmenityCategoryData[] = [
     icon: ParkingCircle,
     title: 'Parking',
     items: [
-      { icon: Car, label: 'Free Private Parking' },
-      { icon: Car, label: 'Free Street Parking' },
+      { icon: Car, label: 'Street Parking' },
     ],
   },
   {
