@@ -23,8 +23,10 @@ safe to expose                          NEVER expose to browser
    read `SUPABASE_SERVICE_ROLE_KEY` via `import.meta.env` will return
    `undefined` in the browser.
 
-3. **CI grep check**: The build fails if `SUPABASE_SERVICE_ROLE_KEY` appears
-   anywhere under `src/`.
+3. **Frontend environment boundary**: `src/config/env.ts` validates the
+   browser's public `VITE_` variables. There is currently no CI workflow
+   configured to use or scan private credentials; keep service-role,
+   Semaphore, and VAPID private keys in Supabase Edge Function secrets only.
 
 ## RLS Convention
 
