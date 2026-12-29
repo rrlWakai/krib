@@ -1,10 +1,10 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate, useLocation, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../hooks/auth/useAuth";
 import { cn } from "../../lib/cn";
 import { setNoIndex, restoreIndex } from "../../lib/seo";
-
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+import { validateGuestFieldsForDisplay } from "../../lib/guestValidationMessages";
+import { ValidatedField } from "../ui/ValidatedField";
 
 export function AdminLogin() {
   const { signIn, signOut, user } = useAuth();
@@ -20,6 +20,8 @@ export function AdminLogin() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const submitLockRef = useRef(false);
   useEffect(() => {
     setNoIndex();
     return restoreIndex;
@@ -28,24 +30,49 @@ export function AdminLogin() {
     e.preventDefault();
     setError("");
     const normalizedEmail = email.trim().toLowerCase();
-
-    if (!normalizedEmail || !password.trim()) {
-      setError("Please enter your email and password.");
+    const errors: Record<string, string> = {};
+    const emailError = validateGuestFieldsForDisplay({ email: normalizedEmail }).email;
+    if (emailError) errors.email = emailError;
+    if (!password.trim()) errors.password = "Enter your password.";
+    setFieldErrors(errors);
+    if (Object.keys(errors).length > 0) {
+      document.getElementById(Object.keys(errors)[0])?.focus();
       return;
     }
-    if (!EMAIL_PATTERN.test(normalizedEmail)) {
-      setError("Please enter a valid email address.");
-      return;
-    }
-
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
     setSubmitting(true);
-    const { error: signInError } = await signIn(normalizedEmail, password);
-    setSubmitting(false);
+    let signInError: Error | null;
+    let requestFailed = false;
+    try {
+      ({ error: signInError } = await signIn(normalizedEmail, password));
+    } catch {
+      setError("Unable to sign in right now. Please try again.");
+      signInError = null;
+      requestFailed = true;
+    } finally {
+      submitLockRef.current = false;
+      setSubmitting(false);
+    }
+    if (requestFailed) return;
     if (signInError) {
-      setError(signInError.message);
+      setFieldErrors({ password: "Email or password is incorrect." });
+      document.getElementById("password")?.focus();
       return;
     }
     navigate(from, { replace: true });
+  }
+
+  function validateField(field: "email" | "password", value: string) {
+    const message = field === "email"
+      ? validateGuestFieldsForDisplay({ email: value.trim().toLowerCase() }).email
+      : value.trim() ? undefined : "Enter your password.";
+    setFieldErrors((previous) => {
+      const next = { ...previous };
+      if (message) next[field] = message;
+      else delete next[field];
+      return next;
+    });
   }
 
   async function handleSignOut() {
@@ -89,6 +116,7 @@ export function AdminLogin() {
 
         <form
           onSubmit={handleSubmit}
+          noValidate
           className="rounded-xl border border-[#ECECEC] bg-white p-8 shadow-sm"
         >
           <h1 className="mb-6 font-display text-[20px] font-semibold text-[#0A1F44]">
@@ -100,38 +128,55 @@ export function AdminLogin() {
             </div>
           )}
           <div className="mb-4">
-            <label
-              htmlFor="email"
+            <ValidatedField
+              id="email"
+              label="Email"
+              error={fieldErrors.email}
               className="mb-1.5 block font-body text-[13px] font-medium text-[#0A1F44]"
             >
-              Email
-            </label>
-            <input
-              id="email"
-              type="email"
-              autoComplete="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="h-10 w-full rounded-lg border border-[#D4D4D4] px-3 font-body text-[14px] text-[#0A1F44] outline-none focus:border-[#0A1F44]"
-              placeholder="admin@krib.ph"
-            />
+              {(control) => (
+                <input
+                  {...control}
+                  type="email"
+                  autoComplete="email"
+                  value={email}
+                  maxLength={254}
+                  onBlur={() => validateField("email", email)}
+                  onChange={(event) => {
+                    setEmail(event.target.value);
+                    setError("");
+                    if (fieldErrors.email) validateField("email", event.target.value);
+                  }}
+                  className={`${control.className} h-10 w-full rounded-lg border border-[#D4D4D4] px-3 font-body text-[14px] text-[#0A1F44] outline-none focus:border-[#0A1F44]`}
+                  placeholder="admin@krib.ph"
+                />
+              )}
+            </ValidatedField>
           </div>
 
           <div className="mb-4">
-            <label
-              htmlFor="password"
+            <ValidatedField
+              id="password"
+              label="Password"
+              error={fieldErrors.password}
               className="mb-1.5 block font-body text-[13px] font-medium text-[#0A1F44]"
             >
-              Password
-            </label>
-            <input
-              id="password"
-              type="password"
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="h-10 w-full rounded-lg border border-[#D4D4D4] px-3 font-body text-[14px] text-[#0A1F44] outline-none focus:border-[#0A1F44]"
-            />
+              {(control) => (
+                <input
+                  {...control}
+                  type="password"
+                  autoComplete="current-password"
+                  value={password}
+                  onBlur={() => validateField("password", password)}
+                  onChange={(event) => {
+                    setPassword(event.target.value);
+                    setError("");
+                    if (fieldErrors.password) validateField("password", event.target.value);
+                  }}
+                  className={`${control.className} h-10 w-full rounded-lg border border-[#D4D4D4] px-3 font-body text-[14px] text-[#0A1F44] outline-none focus:border-[#0A1F44]`}
+                />
+              )}
+            </ValidatedField>
           </div>
 
           <button

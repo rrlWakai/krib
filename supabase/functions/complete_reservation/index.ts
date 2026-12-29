@@ -1,16 +1,12 @@
 import { handleCors, corsHeaders } from '../_shared/cors.ts'
-import { badRequest, methodNotAllowed, internalError } from '../_shared/errors.ts'
-import { requireBody } from '../_shared/validate.ts'
+import { methodNotAllowed, internalError, validationError } from '../_shared/errors.ts'
 import { getAdminClient } from '../_shared/adminClient.ts'
 import { getAdminUser } from '../_shared/auth.ts'
 import { mapTransitionError, isUuid, writeAudit } from '../_shared/reservations.ts'
-
-interface CompleteInput {
-  reservation_id: string
-}
+import { reservationGuestContact } from '../_shared/contactSnapshots.ts'
 
 const SELECT =
-  'id, reference_code, status, guest_count, arrival_datetime, checkout_datetime, completed_at, completed_by, guest:guests(id, full_name, email, phone), villa:villas(slug, name)'
+  'id, reference_code, status, guest_count, guest_full_name, guest_email, guest_phone, guest_contact_snapshot_source, arrival_datetime, checkout_datetime, completed_at, completed_by, guest:guests(id, full_name, email, phone), villa:villas(slug, name)'
 
 Deno.serve(async (req: Request) => {
   const cors = handleCors(req)
@@ -23,12 +19,15 @@ Deno.serve(async (req: Request) => {
     const adminUser = auth.admin
 
     const parsed = await req.json().catch(() => null)
-    const check = requireBody<CompleteInput>(parsed, ['reservation_id'])
-    if (!check.ok) return check.response
-
-    const reservationId = String(check.data.reservation_id).trim()
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return validationError({ reservation_id: 'Enter a valid reservation ID.' })
+    }
+    const input = parsed as Record<string, unknown>
+    const reservationId = typeof input.reservation_id === 'string'
+      ? input.reservation_id.trim()
+      : ''
     if (!isUuid(reservationId)) {
-      return badRequest('reservation_id must be a valid UUID')
+      return validationError({ reservation_id: 'Enter a valid reservation ID.' })
     }
 
     const admin = getAdminClient()
@@ -59,6 +58,14 @@ Deno.serve(async (req: Request) => {
       if (mapped) return mapped
       throw updateError
     }
+    const result = reservation as unknown as {
+      guest_full_name: string | null
+      guest_email: string | null
+      guest_phone: string | null
+      guest_contact_snapshot_source: 'captured_at_booking' | 'legacy_profile_unverified' | 'legacy_unavailable'
+      guest: { id?: string; full_name?: string | null; email?: string | null; phone?: string | null } | null
+    }
+    result.guest = reservationGuestContact(result)
 
     await writeAudit(admin, adminUser.id, 'complete', 'reservation', reservationId, {
       status: 'completed',

@@ -50,6 +50,17 @@ export function badRequest(message: string): Response {
   )
 }
 
+export function validationError(fields: Record<string, string>): Response {
+  return new Response(
+    JSON.stringify({
+      code: 'VALIDATION_ERROR',
+      message: 'Please correct the highlighted fields.',
+      fields,
+    }),
+    { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+  )
+}
+
 export function unauthorized(message = 'Unauthorized'): Response {
   return new Response(
     JSON.stringify({ code: 'UNAUTHORIZED', message }),

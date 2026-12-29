@@ -1,9 +1,14 @@
 import { handleCors, corsHeaders } from '../_shared/cors.ts'
-import { badRequest, methodNotAllowed, internalError, unauthorized } from '../_shared/errors.ts'
-import { requireBody } from '../_shared/validate.ts'
+import { badRequest, methodNotAllowed, internalError, unauthorized, validationError } from '../_shared/errors.ts'
 import { getAdminClient } from '../_shared/adminClient.ts'
 import { getAdminUser } from '../_shared/auth.ts'
 import { mapTransitionError, isUuid, writeAudit } from '../_shared/reservations.ts'
+import { reservationGuestContact } from '../_shared/contactSnapshots.ts'
+import {
+  normalizeReservationCode,
+  validateGuestFields,
+  validateReservationCode,
+} from '../_shared/guestRules.ts'
 import {
   readSmsSettings,
   sendSms,
@@ -11,17 +16,19 @@ import {
   ownerGuestCancelledMessage,
 } from '../_shared/sms.ts'
 
-interface AdminCancelInput {
-  reservation_id: string
-}
-
-interface GuestCancelInput {
-  reference_code: string
-  email: string
-}
-
 const SELECT =
-  'id, reference_code, status, guest_count, arrival_datetime, checkout_datetime, cancelled_at, cancelled_by, guest:guests(id, full_name, email, phone), villa:villas(slug, name)'
+  'id, reference_code, status, guest_count, guest_full_name, guest_email, guest_phone, guest_contact_snapshot_source, arrival_datetime, checkout_datetime, cancelled_at, cancelled_by, guest:guests(id, full_name, email, phone), villa:villas(slug, name)'
+
+function attachGuestSnapshot<T extends {
+  guest_full_name: string | null
+  guest_email: string | null
+  guest_phone: string | null
+  guest_contact_snapshot_source: 'captured_at_booking' | 'legacy_profile_unverified' | 'legacy_unavailable'
+  guest: { id?: string; full_name?: string | null; email?: string | null; phone?: string | null } | null
+}>(reservation: T) {
+  reservation.guest = reservationGuestContact(reservation)
+  return reservation
+}
 
 Deno.serve(async (req: Request) => {
   const cors = handleCors(req)
@@ -59,12 +66,15 @@ async function handleAdminCancel(
   if (!auth.ok) return auth.response
   const adminUser = auth.admin
 
-  const check = requireBody<AdminCancelInput>(parsed, ['reservation_id'])
-  if (!check.ok) return check.response
-
-  const reservationId = String(check.data.reservation_id).trim()
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return validationError({ reservation_id: 'Enter a valid reservation ID.' })
+  }
+  const input = parsed as Record<string, unknown>
+  const reservationId = typeof input.reservation_id === 'string'
+    ? input.reservation_id.trim()
+    : ''
   if (!isUuid(reservationId)) {
-    return badRequest('reservation_id must be a valid UUID')
+    return validationError({ reservation_id: 'Enter a valid reservation ID.' })
   }
 
   const admin = getAdminClient()
@@ -95,6 +105,7 @@ async function handleAdminCancel(
     if (mapped) return mapped
     throw updateError
   }
+  attachGuestSnapshot(reservation as unknown as Parameters<typeof attachGuestSnapshot>[0])
 
   await writeAudit(admin, adminUser.id, 'cancel', 'reservation', reservationId, {
     status: 'cancelled',
@@ -112,15 +123,27 @@ async function handleAdminCancel(
 }
 
 async function handleGuestCancel(parsed: unknown): Promise<Response> {
-  const check = requireBody<GuestCancelInput>(parsed, ['reference_code', 'email'])
-  if (!check.ok) return check.response
-
-  const referenceCode = String(check.data.reference_code).trim().toUpperCase()
-  const email = String(check.data.email).trim()
-
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    return badRequest('email must be a valid email address')
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return validationError({
+      reference_code: 'Enter a valid reservation code.',
+      email: 'Enter a valid email address.',
+    })
   }
+  const input = parsed as Record<string, unknown>
+  const fields: Record<string, string> = {}
+  const referenceError = validateReservationCode(input.reference_code)
+  if (referenceError) fields.reference_code = referenceError
+  Object.assign(
+    fields,
+    validateGuestFields(
+      { ...(Object.prototype.hasOwnProperty.call(input, 'email') ? { email: input.email } : {}) },
+      { requiredFields: ['email'] },
+    ),
+  )
+  if (Object.keys(fields).length > 0) return validationError(fields)
+
+  const referenceCode = normalizeReservationCode(input.reference_code as string)
+  const email = (input.email as string).trim().toLowerCase()
 
   const admin = getAdminClient()
 
@@ -140,9 +163,10 @@ async function handleGuestCancel(parsed: unknown): Promise<Response> {
       { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
     )
   }
+  attachGuestSnapshot(reservation as unknown as Parameters<typeof attachGuestSnapshot>[0])
 
-  const guestEmail = (reservation.guest as unknown as { email?: string })?.email ?? ''
-  if (guestEmail.toLowerCase() !== email.toLowerCase()) {
+  const guestEmail = reservation.guest_email ?? reservation.guest?.email
+  if (!guestEmail || guestEmail.toLowerCase() !== email.toLowerCase()) {
     return unauthorized('Email does not match the reservation')
   }
 
@@ -169,6 +193,7 @@ async function handleGuestCancel(parsed: unknown): Promise<Response> {
     if (mapped) return mapped
     throw updateError
   }
+  attachGuestSnapshot(cancelled as unknown as Parameters<typeof attachGuestSnapshot>[0])
 
   // C1: audit the guest-initiated cancellation.
   const guestId = (reservation.guest as unknown as { id?: string })?.id ?? ''

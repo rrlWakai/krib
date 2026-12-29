@@ -14,6 +14,7 @@ import type {
 export interface ServiceError {
   code: string
   message: string
+  fields?: Record<string, string>
 }
 
 export type ServiceResult<T> =
@@ -29,9 +30,32 @@ export const CMS_QUERY_KEYS = [
 export const MAX_IMAGE_SIZE = 5 * 1024 * 1024
 
 function fail(error: { code?: string; message?: string }): ServiceResult<never> {
+  const constraint = error.message ?? ''
+  const galleryTextConstraint = constraint.includes('gallery_image_text_lengths')
+  const websiteContentConstraint = constraint.includes('website_pages_content_objects_valid')
+  const villaContentConstraint = constraint.includes('villa_marketing_content_objects_valid')
+  const invalidFile = error.code === 'INVALID_FILE'
+  const fields = galleryTextConstraint
+    ? {
+        alt_text: 'Alt text must be 500 characters or fewer.',
+        caption: 'Caption must be 500 characters or fewer.',
+      }
+    : undefined
   return {
     data: null,
-    error: { code: error.code ?? 'DB', message: error.message ?? 'Request failed' },
+    error: {
+      code: galleryTextConstraint || websiteContentConstraint || villaContentConstraint
+        ? 'VALIDATION_ERROR'
+        : error.code ?? 'REQUEST_FAILED',
+      message: galleryTextConstraint
+        ? 'Alt text and caption must be 500 characters or fewer.'
+        : websiteContentConstraint || villaContentConstraint
+          ? 'Website content fields must be 5,000 characters or fewer.'
+          : invalidFile
+            ? 'Use a JPG, PNG, WebP, or AVIF image smaller than 5 MB.'
+            : 'Unable to save these changes. Please try again.',
+      ...(fields ? { fields } : {}),
+    },
   }
 }
 

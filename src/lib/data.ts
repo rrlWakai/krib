@@ -118,7 +118,7 @@ export const villas: VillaDetail[] = [
       { icon: 'people', label: 'Additional Guests', value: '₱200/person above 20 (requires approval)' },
       { icon: 'smoke_free', label: 'Smoking', value: 'Outdoor areas only' },
       { icon: 'camera', label: 'CCTV', value: 'Active in common areas' },
-      { icon: 'party', label: 'Party Policy', value: '₱5,000 party fee (replaces additional guest fee)' },
+      { icon: 'party', label: 'Party Policy', value: 'A party fee applies to events; see booking details for the current rate.' },
       { icon: 'volume_up', label: 'Quiet Hours', value: 'After 10:00 PM' },
       { icon: 'pool', label: 'Pool Rules', value: 'No diving · Supervise children' },
     ],
@@ -244,7 +244,7 @@ export const villas: VillaDetail[] = [
       { icon: 'people', label: 'Maximum Guests', value: 'Up to 30 guests' },
       { icon: 'smoke_free', label: 'Smoking', value: 'Outdoor areas only' },
       { icon: 'camera', label: 'CCTV', value: 'Active in common areas' },
-      { icon: 'party', label: 'Party Policy', value: '₱5,000 party fee applies' },
+      { icon: 'party', label: 'Party Policy', value: 'A party fee applies to events; see booking details for the current rate.' },
       { icon: 'volume_up', label: 'Quiet Hours', value: 'After 10:00 PM' },
       { icon: 'pool', label: 'Pool Rules', value: 'No diving · Supervise children' },
     ],
@@ -467,7 +467,7 @@ export const faqCategories: FAQCategory[] = [
         id: 'party-fee',
         question: 'Is there an additional party fee?',
         answer:
-          'A party fee of ₱5,000 applies for events and celebrations. This covers the additional preparation and cleaning required for larger gatherings. Please let us know in advance if you are planning a celebration.',
+          'A party fee applies to events and celebrations. See the booking details for the current rate. Please let us know in advance if you are planning a celebration.',
       },
       {
         id: 'decorations',

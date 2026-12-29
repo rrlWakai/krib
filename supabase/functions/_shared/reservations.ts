@@ -1,7 +1,33 @@
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { corsHeaders } from './cors.ts'
+import type { AdminClient } from './adminClient.ts'
+import type { Json } from '../../../src/types/generated/database.ts'
 
-type AdminClient = ReturnType<typeof createClient>
+export async function getOrCreateGuestId(
+  client: AdminClient,
+  guest: { full_name: string; email: string; phone: string },
+): Promise<{ id: string | null; error: { code?: string; message: string } | null }> {
+  const { data, error } = await client
+    .from('guests')
+    .insert(guest)
+    .select('id')
+    .maybeSingle()
+
+  if (!error && data) return { id: data.id, error: null }
+  if (error?.code === '23505') {
+    const { data: existing, error: lookupError } = await client
+      .from('guests')
+      .select('id')
+      .eq('email', guest.email)
+      .maybeSingle()
+    if (lookupError) return { id: null, error: lookupError }
+    if (existing) return { id: existing.id, error: null }
+  }
+
+  return {
+    id: null,
+    error: error ?? { message: 'Guest record could not be created.' },
+  }
+}
 
 export function transitionConflict(message: string): Response {
   return new Response(
@@ -21,7 +47,7 @@ export function mapTransitionError(
   error: { code: string; message: string },
 ): Response | null {
   if (error.code === 'P0001') {
-    return transitionConflict(error.message)
+    return transitionConflict('The reservation status cannot be changed from its current state.')
   }
   if (error.code === 'PGRST116') {
     return notFound('Reservation')
@@ -42,7 +68,7 @@ export async function writeAudit(
   action: string,
   entity: string,
   entityId: string,
-  metadata: Record<string, unknown> = {},
+  metadata: Json = {},
 ): Promise<void> {
   await client.from('audit_logs').insert({
     actor,

@@ -34,6 +34,10 @@ export interface CreateReservationResult {
     additional_guest_fee: number;
     party_fee: number;
     total_amount: number;
+    guest_contact_snapshot_source:
+      | "captured_at_booking"
+      | "legacy_profile_unverified"
+      | "legacy_unavailable";
     guest: {
       id: string;
       full_name: string;
@@ -50,6 +54,7 @@ export interface CreateReservationResult {
 export interface CreateReservationError {
   code: string;
   message: string;
+  fields?: Record<string, string>;
 }
 
 export async function createReservation(
@@ -73,9 +78,14 @@ export async function createReservation(
       const body = (await error.context.json().catch(() => null)) as {
         code?: string;
         message?: string;
+        fields?: Record<string, string>;
       } | null;
       code = body?.code ?? code;
       message = body?.message ?? message;
+      return {
+        data: null,
+        error: { code, message, ...(body?.fields ? { fields: body.fields } : {}) },
+      };
     } else if (error instanceof FunctionsFetchError) {
       message = "Network error. Please check your connection and try again.";
     }

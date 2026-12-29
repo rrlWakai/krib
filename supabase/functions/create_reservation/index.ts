@@ -1,36 +1,26 @@
 import { handleCors, corsHeaders } from '../_shared/cors.ts'
-import { badRequest, methodNotAllowed, internalError } from '../_shared/errors.ts'
-import { requireBody } from '../_shared/validate.ts'
+import { badRequest, methodNotAllowed, internalError, validationError } from '../_shared/errors.ts'
 import { getAdminClient } from '../_shared/adminClient.ts'
-import { writeAudit } from '../_shared/reservations.ts'
+import { getOrCreateGuestId, writeAudit } from '../_shared/reservations.ts'
 import { readSmsSettings, sendSms, ownerNewReservationMessage } from '../_shared/sms.ts'
+import {
+  normalizeGuestContact,
+  validateGuestFields,
+} from '../_shared/guestRules.ts'
 
 const STAY_HOURS = 21
 
-// KRiB 1 constants (server-authoritative)
-const KRIB1_STANDARD_CAPACITY = 20
-const KRIB1_ADDITIONAL_GUEST_FEE = 200
-const KRIB1_PARTY_FEE = 5000
-
 interface CreateReservationInput {
-  villa_id: string
-  arrival_datetime: string
-  full_name: string
-  email: string
-  phone: string
-  special_requests?: string
-  adults: number
-  children: number
-  infants?: number
-  pets?: number
-  is_party?: boolean
-  terms_accepted: boolean
-  privacy_accepted: boolean
+  [key: string]: unknown
 }
 
 function conflict(message: string): Response {
   return new Response(
-    JSON.stringify({ code: 'DATE_UNAVAILABLE', message }),
+    JSON.stringify({
+      code: 'DATE_UNAVAILABLE',
+      message,
+      fields: { arrival_datetime: message },
+    }),
     { status: 409, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
   )
 }
@@ -38,19 +28,8 @@ function conflict(message: string): Response {
 function mapReservationError(error: { code: string; message: string }): Response {
   switch (error.code) {
     case 'P0001':
-      return badRequest(error.message)
-    case '23514': {
-      if (error.message.includes('terms_must_be_accepted')) {
-        return badRequest('terms_must_be_accepted')
-      }
-      if (error.message.includes('privacy_must_be_accepted')) {
-        return badRequest('privacy_must_be_accepted')
-      }
-      if (error.message.includes('checkout_after_arrival')) {
-        return badRequest('checkout must be after arrival')
-      }
-      return badRequest(error.message)
-    }
+    case '23514':
+      return badRequest('The reservation does not satisfy a booking rule.')
     case '23P01':
       return conflict(
         'That villa is already reserved for your requested dates. Please choose another arrival date.',
@@ -72,60 +51,47 @@ Deno.serve(async (req: Request) => {
   try {
     const parsed = await req.json().catch(() => null)
 
-    const check = requireBody<CreateReservationInput>(parsed, [
-      'villa_id',
-      'arrival_datetime',
-      'full_name',
-      'email',
-      'phone',
-      'adults',
-      'children',
-      'terms_accepted',
-      'privacy_accepted',
-    ])
-    if (!check.ok) return check.response
-    const input = check.data
-
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return validationError({ full_name: 'Enter your full name.' })
+    }
+    const input = parsed as CreateReservationInput
+    const fields: Record<string, string> = {
+      ...validateGuestFields(input, {
+        requiredFields: [
+          'full_name',
+          'email',
+          'phone',
+          'adults',
+          'children',
+          'arrival_datetime',
+        ],
+      }),
+    }
+    if (typeof input.villa_id !== 'string' || !input.villa_id.trim()) {
+      fields.villa_id = 'Choose a villa.'
+    }
+    if (input.is_party !== undefined && typeof input.is_party !== 'boolean') {
+      fields.is_party = 'Choose a valid party booking option.'
+    }
     if (input.terms_accepted !== true) {
-      return badRequest('terms_must_be_accepted')
+      fields.terms_accepted = 'Accept the Terms & Conditions to continue.'
     }
     if (input.privacy_accepted !== true) {
-      return badRequest('privacy_must_be_accepted')
+      fields.privacy_accepted = 'Accept the Privacy Policy to continue.'
     }
+    if (Object.keys(fields).length > 0) return validationError(fields)
 
-    const fullName = String(input.full_name).trim()
-    const email = String(input.email).trim()
-    const phone = String(input.phone).trim()
-
-    if (!fullName) return badRequest('full_name is required')
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      return badRequest('email must be a valid email address')
-    }
-    if (!phone) return badRequest('phone is required')
-
-    const arrival = new Date(input.arrival_datetime)
-    if (Number.isNaN(arrival.getTime())) {
-      return badRequest('arrival_datetime must be a valid ISO 8601 datetime')
-    }
-
-    const adults = Number(input.adults)
-    const children = Number(input.children)
-    const infants = Number(input.infants ?? 0)
-    const pets = Number(input.pets ?? 0)
+    const contact = normalizeGuestContact({
+      full_name: input.full_name as string,
+      email: input.email as string,
+      phone: input.phone as string,
+    })
+    const arrival = new Date(input.arrival_datetime as string)
+    const adults = input.adults as number
+    const children = input.children as number
+    const infants = (input.infants ?? 0) as number
+    const pets = (input.pets ?? 0) as number
     const isParty = input.is_party === true
-
-    if (!Number.isInteger(adults) || adults < 1) {
-      return badRequest('adults must be a positive integer')
-    }
-    if (!Number.isInteger(children) || children < 0) {
-      return badRequest('children must be a non-negative integer')
-    }
-    if (!Number.isInteger(infants) || infants < 0) {
-      return badRequest('infants must be a non-negative integer')
-    }
-    if (!Number.isInteger(pets) || pets < 0) {
-      return badRequest('pets must be a non-negative integer')
-    }
 
     const guestCount = adults + children
 
@@ -137,42 +103,13 @@ Deno.serve(async (req: Request) => {
 
     const { data: villa, error: villaError } = await admin
       .from('villas')
-      .select('id, slug, name, max_guests, base_price')
-      .eq('slug', input.villa_id)
+      .select('id, slug, name, max_guests, base_price, is_active')
+      .eq('slug', (input.villa_id as string).trim())
       .maybeSingle()
 
     if (villaError) throw villaError
-    if (!villa) return badRequest(`Villa not found: ${input.villa_id}`)
-
-    const { data: guest, error: guestError } = await admin
-      .from('guests')
-      .upsert(
-        { email, full_name: fullName, phone },
-        { onConflict: 'email' },
-      )
-      .select('id')
-      .single()
-
-    if (guestError) {
-      if (guestError.code === '23514' || guestError.code === '23502') {
-        return badRequest(guestError.message)
-      }
-      throw guestError
-    }
-
-    // ── Server-authoritative fee calculation ────
-    let additionalGuestFee = 0
-    let partyFee = 0
-    let totalAmount = Number(villa.base_price)
-
-    if (villa.slug === 'krib-1') {
-      const additionalGuests = Math.max(0, guestCount - KRIB1_STANDARD_CAPACITY)
-      additionalGuestFee = isParty ? 0 : additionalGuests * KRIB1_ADDITIONAL_GUEST_FEE
-      partyFee = isParty ? KRIB1_PARTY_FEE : 0
-      totalAmount = Number(villa.base_price) + additionalGuestFee + partyFee
-    } else {
-      partyFee = isParty ? KRIB1_PARTY_FEE : 0
-      totalAmount = Number(villa.base_price) + partyFee
+    if (!villa || !villa.is_active) {
+      return validationError({ villa_id: 'Choose an active villa.' })
     }
 
     const { data: conflictReservation, error: conflictError } = await admin
@@ -192,27 +129,44 @@ Deno.serve(async (req: Request) => {
       )
     }
 
+    const guestResult = await getOrCreateGuestId(admin, contact)
+    if (guestResult.error || !guestResult.id) {
+      console.error('Guest record creation failed:', guestResult.error)
+      return internalError()
+    }
+
     const { data: reservation, error: reservationError } = await admin
       .from('reservations')
       .insert({
+        reference_code: '',
         villa_id: villa.id,
-        guest_id: guest.id,
+        guest_id: guestResult.id,
+        guest_full_name: contact.full_name,
+        guest_email: contact.email,
+        guest_phone: contact.phone,
+        guest_contact_snapshot_source: 'captured_at_booking',
         guest_count: guestCount,
         arrival_datetime: arrival.toISOString(),
         checkout_datetime: checkout.toISOString(),
-        special_requests: input.special_requests ?? '',
-        terms_accepted: input.terms_accepted,
-        privacy_accepted: input.privacy_accepted,
+        special_requests: (input.special_requests as string | undefined) ?? '',
+        terms_accepted: true,
+        privacy_accepted: true,
         is_party: isParty,
         status: 'pending',
       })
       .select(
-        'id, reference_code, status, guest_count, arrival_datetime, checkout_datetime, created_at, special_requests, is_party, additional_guest_fee, party_fee, total_amount, guest:guests(id, full_name, email, phone), villa:villas(slug, name)',
+        'id, reference_code, status, guest_count, arrival_datetime, checkout_datetime, created_at, special_requests, is_party, additional_guest_fee, party_fee, total_amount, guest_full_name, guest_email, guest_phone, guest_contact_snapshot_source, guest:guests(id, full_name, email, phone), villa:villas(slug, name)',
       )
       .single()
 
     if (reservationError) {
       return mapReservationError(reservationError)
+    }
+    reservation.guest = {
+      id: guestResult.id,
+      full_name: contact.full_name,
+      email: contact.email,
+      phone: contact.phone,
     }
 
     // Notify active admins (best-effort: notification failure must never
@@ -298,11 +252,11 @@ Deno.serve(async (req: Request) => {
     }
 
     // C1: audit the guest-created reservation.
-    await writeAudit(admin, guest.id, 'create', 'reservation', reservation.id, {
+    await writeAudit(admin, guestResult.id, 'create', 'reservation', reservation.id, {
       status: 'pending',
       reference_code: reservation.reference_code,
-      actor_name: fullName,
-      actor_email: email,
+      actor_name: contact.full_name,
+      actor_email: contact.email,
     })
 
     return new Response(

@@ -111,13 +111,19 @@ export function useAdminQuery<T>(
 }
 
 export interface MutationResult<A, R> {
-  mutate: (args: A) => Promise<{ data: R | null; error: { code: string; message: string } | null }>
+  mutate: (args: A) => Promise<{
+    data: R | null
+    error: { code: string; message: string; fields?: Record<string, string> } | null
+  }>
   loading: boolean
   error: string | null
 }
 
 export function useAdminMutation<A, R>(
-  mutateFn: (args: A) => Promise<{ data: R | null; error: { code: string; message: string } | null }>,
+  mutateFn: (args: A) => Promise<{
+    data: R | null
+    error: { code: string; message: string; fields?: Record<string, string> } | null
+  }>,
 ): MutationResult<A, R> {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)

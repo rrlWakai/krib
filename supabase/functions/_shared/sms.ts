@@ -1,6 +1,4 @@
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
-
-type AdminClient = ReturnType<typeof createClient>
+import type { AdminClient } from './adminClient.ts'
 
 const SEMAPHORE_DEFAULT_URL = 'https://api.semaphore.co/api/v4/messages'
 

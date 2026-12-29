@@ -11,7 +11,6 @@ export const DEFAULT_ARRIVAL_TIME = '14:00'
 export const KRIB1_FIXED_CHECKIN_TIME = '14:00'
 export const KRIB1_STANDARD_CAPACITY = 20
 export const KRIB1_ADDITIONAL_GUEST_FEE = 200
-export const KRIB1_PARTY_FEE = 5000
 
 // KRiB 2: Fixed 2:00 PM check-in
 export const KRIB2_FIXED_CHECKIN_TIME = '14:00'
@@ -44,19 +43,19 @@ export function computeAdditionalGuestFee(
 }
 
 export function computePartyFee(
-  villaId: string,
   isParty: boolean,
+  partyFeeAmount: number,
 ): number {
-  if (!isKrib1(villaId)) return 0
-  return isParty ? KRIB1_PARTY_FEE : 0
+  return isParty ? partyFeeAmount : 0
 }
 
 export function computeTotalAdditionalCharges(
   villaId: string,
   guestCount: number,
   isParty: boolean,
+  partyFeeAmount: number,
 ): { additionalGuestFee: number; partyFee: number; total: number } {
-  const partyFee = computePartyFee(villaId, isParty)
+  const partyFee = computePartyFee(isParty, partyFeeAmount)
   const additionalGuestFee = isParty ? 0 : computeAdditionalGuestFee(villaId, guestCount)
   return { additionalGuestFee, partyFee, total: additionalGuestFee + partyFee }
 }

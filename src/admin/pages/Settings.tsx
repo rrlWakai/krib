@@ -32,57 +32,145 @@ import type {
   LegalSettings,
 } from "../../services/api/settings";
 import { cn } from "../../lib/cn";
+import { ValidatedField } from "../../components/ui/ValidatedField";
+import { validateGuestFieldsForDisplay } from "../../lib/guestValidationMessages";
 
 function Field({
+  id,
   label,
   value,
   onChange,
+  error,
+  onValidate,
   type = "text",
   textarea,
   placeholder,
 }: {
+  id: string;
   label: string;
   value: string | number;
   onChange: (value: string | number) => void;
+  error?: string;
+  onValidate: (id: string, value: string | number) => void;
   type?: string;
   textarea?: boolean;
   placeholder?: string;
 }) {
+  const controlClass = "w-full rounded-lg border border-[#ECECEC] bg-white px-3.5 py-2.5 font-body text-[13px] text-[#0A1F44] outline-none transition-colors focus:border-[#0A1F44]";
+  const maxLength = id === "privacy_policy" || id === "terms_conditions"
+    ? 50_000
+    : id === "sender_name"
+      ? 11
+      : id === "business_name"
+        ? 100
+        : 1000;
+
   return (
-    <label className="block">
-      <span className="mb-1.5 block font-body text-[12px] font-medium text-[#0A1F44]">
-        {label}
-      </span>
-      {textarea ? (
-        <textarea
-          value={String(value)}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder={placeholder}
-          rows={8}
-          className="w-full resize-y rounded-lg border border-[#ECECEC] bg-white px-3.5 py-2.5 font-body text-[13px] text-[#0A1F44] outline-none transition-colors focus:border-[#0A1F44]"
-        />
-      ) : (
-        <input
-          type={type}
-          value={String(value)}
-          onChange={(e) =>
-            onChange(
-              type === "number"
-                ? e.target.value === ""
-                  ? ""
-                  : Number(e.target.value)
-                : e.target.value,
-            )
-          }
-          placeholder={placeholder}
-          className="w-full rounded-lg border border-[#ECECEC] bg-white px-3.5 py-2.5 font-body text-[13px] text-[#0A1F44] outline-none transition-colors focus:border-[#0A1F44]"
-        />
-      )}
-    </label>
+    <ValidatedField
+      id={id}
+      label={label}
+      error={error}
+      className={controlClass}
+      labelClassName="mb-1.5 block font-body text-[12px] font-medium text-[#0A1F44]"
+    >
+      {(control) => {
+        const handleChange = (next: string | number) => {
+          onChange(next);
+          if (error) onValidate(id, next);
+        };
+        return textarea ? (
+          <textarea
+            {...control}
+            value={String(value)}
+            onChange={(event) => handleChange(event.target.value)}
+            onBlur={() => onValidate(id, value)}
+            placeholder={placeholder}
+            maxLength={maxLength}
+            rows={8}
+            className={`${control.className} resize-y`}
+          />
+        ) : (
+          <input
+            {...control}
+            type={type}
+            value={String(value)}
+            onChange={(event) =>
+              handleChange(
+                type === "number"
+                  ? event.target.value === ""
+                    ? ""
+                    : Number(event.target.value)
+                  : event.target.value,
+              )
+            }
+            onBlur={() => onValidate(id, value)}
+            placeholder={placeholder}
+            maxLength={maxLength}
+            autoComplete={id === "email" ? "email" : id === "phone" || id === "owner_mobile" ? "tel" : undefined}
+            inputMode={id === "phone" || id === "owner_mobile" ? "tel" : type === "number" ? "decimal" : undefined}
+            className={control.className}
+          />
+        );
+      }}
+    </ValidatedField>
   );
 }
 
 type SettingsSection = "business" | "sms" | "legal";
+type SettingFieldErrors = Record<string, string>;
+
+function validateSettingField(
+  field: string,
+  value: unknown,
+): string | null {
+  const maxChars = field === "privacy_policy" || field === "terms_conditions"
+    ? 50_000
+    : field === "sender_name"
+      ? 11
+      : field === "business_name"
+        ? 100
+        : 1000;
+  if (typeof value === "string" && value.length > maxChars) {
+    return field === "sender_name"
+      ? "Sender name must be 11 characters or fewer."
+      : `This field must be ${maxChars.toLocaleString()} characters or fewer.`;
+  }
+
+  if (field === "business_name" && (
+    typeof value !== "string" || value.trim().length < 2 || value.trim().length > 100
+  )) return "Business name must contain 2 to 100 characters.";
+
+  if (field === "email" && value !== "") {
+    return typeof value === "string"
+      ? validateGuestFieldsForDisplay({ email: value.trim() }).email ?? null
+      : "Please enter a valid email address.";
+  }
+
+  if ((field === "phone" || field === "owner_mobile") && value !== "") {
+    return typeof value === "string"
+      ? validateGuestFieldsForDisplay({ phone: value }).phone ?? null
+      : "Please enter a valid phone number.";
+  }
+
+  if (field === "party_fee" && (
+    typeof value !== "number" || !Number.isFinite(value) || value < 0
+  )) return "Party fee must be a zero or positive number.";
+
+  if (field === "sender_name" && (
+    typeof value !== "string" || !value.trim() || value.trim().length > 11
+  )) return "Sender name must be 1 to 11 characters.";
+
+  if (["facebook", "instagram", "website", "map_url"].includes(field) && value) {
+    try {
+      const url = new URL(String(value));
+      if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error();
+    } catch {
+      return "Enter a valid http or https URL.";
+    }
+  }
+
+  return null;
+}
 
 function validateSection(
   section: SettingsSection,
@@ -90,43 +178,25 @@ function validateSection(
     | Partial<BusinessSettings>
     | Partial<SmsSettings>
     | Partial<LegalSettings>,
-): string | null {
+): SettingFieldErrors {
+  const errors: SettingFieldErrors = {};
+  for (const [field, fieldValue] of Object.entries(value)) {
+    const message = validateSettingField(field, fieldValue);
+    if (message) errors[field] = message;
+  }
   if (section === "business") {
     const business = value as Partial<BusinessSettings>;
-    if (!business.business_name?.trim()) return "Business name is required.";
-    if (business.email && !/^\S+@\S+\.\S+$/.test(business.email))
-      return "Enter a valid business email.";
-    if (
-      business.party_fee === undefined ||
-      !Number.isFinite(Number(business.party_fee)) ||
-      Number(business.party_fee) < 0
-    ) {
-      return "Party fee must be a zero or positive number.";
+    if (!business.business_name?.trim()) {
+      errors.business_name = "Business name must contain 2 to 100 characters.";
     }
-    for (const [label, url] of [
-      ["Facebook", business.facebook],
-      ["Instagram", business.instagram],
-      ["Website", business.website],
-      ["Map", business.map_url],
-    ] as const) {
-      if (url) {
-        try {
-          new URL(url);
-        } catch {
-          return `${label} must be a valid URL.`;
-        }
-      }
+    if (business.party_fee === undefined) {
+      errors.party_fee = "Party fee must be a zero or positive number.";
     }
   }
-
-  if (section === "sms") {
-    const sms = value as Partial<SmsSettings>;
-    if (!sms.sender_name?.trim()) return "Sender name is required.";
-    if (sms.sender_name.length > 11)
-      return "Sender name must be 11 characters or fewer.";
+  if (section === "sms" && !(value as Partial<SmsSettings>).sender_name?.trim()) {
+    errors.sender_name = "Sender name must be 1 to 11 characters.";
   }
-
-  return null;
+  return errors;
 }
 
 export default function SettingsPage() {
@@ -147,7 +217,7 @@ export default function SettingsPage() {
     legal: Partial<LegalSettings>;
   }>({ business: {}, sms: {}, legal: {} });
   const [savedSection, setSavedSection] = useState<string | null>(null);
-  const [validationError, setValidationError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<SettingFieldErrors>({});
 
   useEffect(() => {
     if (settingsQuery.data) {
@@ -194,18 +264,37 @@ export default function SettingsPage() {
     if (section === "business") setBusiness(initialSettings.business);
     if (section === "sms") setSms(initialSettings.sms);
     if (section === "legal") setLegal(initialSettings.legal);
-    setValidationError(null);
+    setFieldErrors((previous) => {
+      const next = { ...previous };
+      const sectionFields = section === "business"
+        ? ["business_name", "tagline", "phone", "email", "facebook", "instagram", "website", "address", "map_url", "check_in_time", "check_out_time", "party_fee"]
+        : section === "sms"
+          ? ["owner_mobile", "sender_name"]
+          : ["privacy_policy", "terms_conditions"];
+      for (const field of sectionFields) delete next[field];
+      return next;
+    });
     setSavedSection(null);
+  }
+
+  function validateAndSetFieldError(field: string, value: string | number | undefined) {
+    const message = validateSettingField(field, value);
+    setFieldErrors((previous) => {
+      const next = { ...previous };
+      if (message) next[field] = message;
+      else delete next[field];
+      return next;
+    });
   }
 
   async function saveSection(section: SettingsSection) {
     setSavedSection(null);
-    setValidationError(null);
     const value = sectionValue(section);
     if (!sectionIsDirty(section)) return;
-    const error = validateSection(section, value);
-    if (error) {
-      setValidationError(error);
+    const errors = validateSection(section, value);
+    setFieldErrors(errors);
+    if (Object.keys(errors).length > 0) {
+      document.getElementById(Object.keys(errors)[0])?.focus();
       return;
     }
     let result;
@@ -217,6 +306,11 @@ export default function SettingsPage() {
       result = await smsMutation.mutate(value as Partial<SmsSettings>);
     if (section === "legal")
       result = await legalMutation.mutate(value as Partial<LegalSettings>);
+    if (result?.error?.fields) {
+      setFieldErrors(result.error.fields);
+      document.getElementById(Object.keys(result.error.fields)[0])?.focus();
+      return;
+    }
     if (result?.data) {
       const nextSettings = {
         business: result.data.business ?? {},
@@ -276,14 +370,6 @@ export default function SettingsPage() {
       {sectionError && (
         <div className="mb-5 rounded-lg border border-red-200 bg-red-50 px-4 py-3">
           <p className="font-body text-[13px] text-red-700">{sectionError}</p>
-        </div>
-      )}
-
-      {validationError && (
-        <div className="mb-5 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3">
-          <p className="font-body text-[13px] text-amber-800">
-            {validationError}
-          </p>
         </div>
       )}
 
@@ -380,75 +466,111 @@ export default function SettingsPage() {
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             <Field
+              id="business_name"
               label="Business Name"
               value={business.business_name ?? ""}
+              error={fieldErrors.business_name}
+              onValidate={validateAndSetFieldError}
               onChange={(v) =>
                 setBusiness({ ...business, business_name: String(v) })
               }
             />
             <Field
+              id="tagline"
               label="Tagline"
               value={business.tagline ?? ""}
+              error={fieldErrors.tagline}
+              onValidate={validateAndSetFieldError}
               onChange={(v) => setBusiness({ ...business, tagline: String(v) })}
             />
             <Field
+              id="phone"
               label="Phone"
               value={business.phone ?? ""}
+              error={fieldErrors.phone}
+              onValidate={validateAndSetFieldError}
               onChange={(v) => setBusiness({ ...business, phone: String(v) })}
             />
             <Field
+              id="email"
               label="Email"
               type="email"
               value={business.email ?? ""}
+              error={fieldErrors.email}
+              onValidate={validateAndSetFieldError}
               onChange={(v) => setBusiness({ ...business, email: String(v) })}
             />
             <Field
+              id="facebook"
               label="Facebook URL"
               value={business.facebook ?? ""}
+              error={fieldErrors.facebook}
+              onValidate={validateAndSetFieldError}
               onChange={(v) =>
                 setBusiness({ ...business, facebook: String(v) })
               }
             />
             <Field
+              id="instagram"
               label="Instagram URL"
               value={business.instagram ?? ""}
+              error={fieldErrors.instagram}
+              onValidate={validateAndSetFieldError}
               onChange={(v) =>
                 setBusiness({ ...business, instagram: String(v) })
               }
             />
             <Field
+              id="website"
               label="Website"
               value={business.website ?? ""}
+              error={fieldErrors.website}
+              onValidate={validateAndSetFieldError}
               onChange={(v) => setBusiness({ ...business, website: String(v) })}
             />
             <Field
+              id="address"
               label="Address"
               value={business.address ?? ""}
+              error={fieldErrors.address}
+              onValidate={validateAndSetFieldError}
               onChange={(v) => setBusiness({ ...business, address: String(v) })}
             />
             <Field
+              id="map_url"
               label="Map URL"
               value={business.map_url ?? ""}
+              error={fieldErrors.map_url}
+              onValidate={validateAndSetFieldError}
               onChange={(v) => setBusiness({ ...business, map_url: String(v) })}
             />
             <Field
+              id="check_in_time"
               label="Check-in Time"
               value={business.check_in_time ?? ""}
+              error={fieldErrors.check_in_time}
+              onValidate={validateAndSetFieldError}
               onChange={(v) =>
                 setBusiness({ ...business, check_in_time: String(v) })
               }
             />
             <Field
+              id="check_out_time"
               label="Check-out Time"
               value={business.check_out_time ?? ""}
+              error={fieldErrors.check_out_time}
+              onValidate={validateAndSetFieldError}
               onChange={(v) =>
                 setBusiness({ ...business, check_out_time: String(v) })
               }
             />
             <Field
+              id="party_fee"
               label="Party Fee (₱)"
               type="number"
               value={business.party_fee ?? ""}
+              error={fieldErrors.party_fee}
+              onValidate={validateAndSetFieldError}
               onChange={(v) =>
                 setBusiness({
                   ...business,
@@ -484,13 +606,19 @@ export default function SettingsPage() {
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             <Field
+              id="owner_mobile"
               label="Owner Mobile (receiver)"
               value={sms.owner_mobile ?? ""}
+              error={fieldErrors.owner_mobile}
+              onValidate={validateAndSetFieldError}
               onChange={(v) => setSms({ ...sms, owner_mobile: String(v) })}
             />
             <Field
+              id="sender_name"
               label="Sender Name"
               value={sms.sender_name ?? ""}
+              error={fieldErrors.sender_name}
+              onValidate={validateAndSetFieldError}
               onChange={(v) => setSms({ ...sms, sender_name: String(v) })}
             />
             <div className="flex items-center justify-between gap-3 self-end rounded-lg border border-[#ECECEC] px-4 py-2.5">
@@ -569,17 +697,23 @@ export default function SettingsPage() {
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <Field
+              id="privacy_policy"
               label="Privacy Policy"
               textarea
               value={legal.privacy_policy ?? ""}
+              error={fieldErrors.privacy_policy}
+              onValidate={validateAndSetFieldError}
               onChange={(v) =>
                 setLegal({ ...legal, privacy_policy: String(v) })
               }
             />
             <Field
+              id="terms_conditions"
               label="Terms & Conditions"
               textarea
               value={legal.terms_conditions ?? ""}
+              error={fieldErrors.terms_conditions}
+              onValidate={validateAndSetFieldError}
               onChange={(v) =>
                 setLegal({ ...legal, terms_conditions: String(v) })
               }

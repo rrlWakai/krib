@@ -125,7 +125,7 @@ function TermsFallbackContent() {
   return renderMarkdown(`## Terms and Instructions:
 
 1. Rental fee is good for 20pax at KRiB 1 and 30 pax at KRiB 2.
-For small parties of upto 50pax, additional 5k party fee is charged.
+An additional party fee applies to events and celebrations. See the booking details for the current rate.
 
 2. Check in time is 2pm until 11am the following day.
 

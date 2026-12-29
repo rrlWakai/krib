@@ -1,9 +1,9 @@
 import { handleCors, corsHeaders } from '../_shared/cors.ts'
-import { badRequest, methodNotAllowed, internalError } from '../_shared/errors.ts'
-import { requireBody } from '../_shared/validate.ts'
+import { methodNotAllowed, internalError, validationError } from '../_shared/errors.ts'
 import { getAdminClient } from '../_shared/adminClient.ts'
 import { getAdminUser } from '../_shared/auth.ts'
 import { isUuid, writeAudit } from '../_shared/reservations.ts'
+import { reservationGuestContact } from '../_shared/contactSnapshots.ts'
 import { classifyProviderStatus, sanitizeProviderError } from '../_shared/sms.ts'
 
 interface SendSmsInput {
@@ -55,29 +55,31 @@ Deno.serve(async (req: Request) => {
     const adminUser = auth.admin
 
     const parsed = await req.json().catch(() => null)
-    const check = requireBody<SendSmsInput>(parsed, ['reservation_id'])
-    if (!check.ok) return check.response
-
-    const reservationId = String(check.data.reservation_id).trim()
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return validationError({ reservation_id: 'Enter a valid reservation ID.' })
+    }
+    const input = parsed as Record<string, unknown>
+    const reservationId = typeof input.reservation_id === 'string'
+      ? input.reservation_id.trim()
+      : ''
     if (!isUuid(reservationId)) {
-      return badRequest('reservation_id must be a valid UUID')
+      return validationError({ reservation_id: 'Enter a valid reservation ID.' })
     }
 
-    const type = check.data.type
-
-    if (type && !['confirmation', 'cancellation'].includes(type)) {
-      return badRequest('type must be confirmation or cancellation')
+    if (
+      typeof input.type !== 'string' ||
+      !['confirmation', 'cancellation'].includes(input.type)
+    ) {
+      return validationError({ type: 'Choose a valid SMS template.' })
     }
-    if (!type) {
-      return badRequest('type is required')
-    }
+    const type = input.type as NonNullable<SendSmsInput['type']>
 
     const admin = getAdminClient()
 
     const { data: reservation, error: fetchError } = await admin
       .from('reservations')
       .select(
-        'id, reference_code, status, arrival_datetime, villa:villas(name), guest:guests(full_name, phone)',
+        'id, reference_code, status, arrival_datetime, guest_full_name, guest_email, guest_phone, guest_contact_snapshot_source, guest:guests(full_name, email, phone), villa:villas(name)',
       )
       .eq('id', reservationId)
       .maybeSingle()
@@ -91,22 +93,23 @@ Deno.serve(async (req: Request) => {
     }
 
     const villa = reservation.villa as unknown as { name?: string } | null
-    const guest = reservation.guest as unknown as { full_name?: string; phone?: string } | null
-
-    if (!guest || !guest.phone) {
-      return badRequest('Reservation has no guest phone number on file')
+    const guestContact = reservationGuestContact(reservation as unknown as Parameters<typeof reservationGuestContact>[0])
+    if (!guestContact.phone) {
+      return validationError({
+        reservation_id: 'The reservation has no guest phone number on file.',
+      })
     }
 
     const message = buildTemplate(type, {
       reference_code: reservation.reference_code,
       arrival_datetime: reservation.arrival_datetime,
       villa_name: villa?.name ?? 'KRiB Beverly Place',
-      guest_name: guest.full_name ?? '',
+      guest_name: guestContact.full_name ?? '',
     })
 
-    const recipient = normalizePhone(guest.phone)
+    const recipient = normalizePhone(guestContact.phone)
     if (recipient.length < 10) {
-      return badRequest('Guest phone number is not a valid mobile number')
+      return validationError({ reservation_id: 'The saved guest phone number is invalid.' })
     }
 
     const apiToken = Deno.env.get('SEMAPHORE_API_KEY')
@@ -158,7 +161,7 @@ Deno.serve(async (req: Request) => {
       .from('sms_logs')
       .insert({
         reservation_id: reservationId,
-        recipient: guest.phone,
+        recipient: guestContact.phone,
         message,
         direction: 'outbound_manual',
         status,

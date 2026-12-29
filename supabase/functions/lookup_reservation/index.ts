@@ -1,17 +1,16 @@
 import { handleCors, corsHeaders } from '../_shared/cors.ts'
-import { badRequest, methodNotAllowed, internalError, unauthorized, notFound } from '../_shared/errors.ts'
-import { requireBody } from '../_shared/validate.ts'
+import { methodNotAllowed, internalError, unauthorized, notFound, validationError } from '../_shared/errors.ts'
 import { getAdminClient } from '../_shared/adminClient.ts'
 import { isUuid } from '../_shared/reservations.ts'
-
-interface LookupInput {
-  reference_code?: string
-  id?: string
-  email?: string
-}
+import { reservationGuestContact } from '../_shared/contactSnapshots.ts'
+import {
+  normalizeReservationCode,
+  validateGuestFields,
+  validateReservationCode,
+} from '../_shared/guestRules.ts'
 
 const SELECT =
-  'id, reference_code, status, guest_count, arrival_datetime, checkout_datetime, special_requests, created_at, approved_at, cancelled_at, guest:guests(id, full_name, email, phone), villa:villas(slug, name, base_price, max_guests)'
+  'id, reference_code, status, guest_count, guest_full_name, guest_email, guest_phone, guest_contact_snapshot_source, arrival_datetime, checkout_datetime, special_requests, created_at, approved_at, cancelled_at, guest:guests(id, full_name, email, phone), villa:villas(slug, name, base_price, max_guests)'
 
 Deno.serve(async (req: Request) => {
   const cors = handleCors(req)
@@ -20,28 +19,37 @@ Deno.serve(async (req: Request) => {
 
   try {
     const parsed = await req.json().catch(() => null)
-    const check = requireBody<LookupInput>(parsed, [])
-    if (!check.ok) return check.response
-
-    const input = check.data
-    const referenceCode = input.reference_code?.toString().trim().toUpperCase()
-    const id = input.id?.toString().trim()
-    const email = input.email?.toString().trim()
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return validationError({ email: 'Enter the email address used to book.' })
+    }
+    const input = parsed as Record<string, unknown>
+    const hasReference = Object.prototype.hasOwnProperty.call(input, 'reference_code')
+    const hasId = Object.prototype.hasOwnProperty.call(input, 'id')
+    const referenceCode = typeof input.reference_code === 'string'
+      ? normalizeReservationCode(input.reference_code)
+      : ''
+    const id = typeof input.id === 'string' ? input.id.trim() : ''
+    const emailErrors = validateGuestFields(
+      { ...(Object.prototype.hasOwnProperty.call(input, 'email') ? { email: input.email } : {}) },
+      { requiredFields: ['email'] },
+    )
+    const fields: Record<string, string> = { ...emailErrors }
 
     // A reservation can only be retrieved when the guest proves ownership:
     // a reservation identifier (reference_code or id) AND the matching email.
     // Email-only lookups are intentionally not supported (PII protection).
-    if (!referenceCode && !id) {
-      return badRequest('Provide reference_code or id along with the email used to book')
+    if (!hasReference && !hasId) {
+      fields.reference_code = 'Enter a reservation code.'
     }
-
-    if (!email) {
-      return badRequest('email is required to look up a reservation')
+    if (hasReference) {
+      const codeError = validateReservationCode(input.reference_code)
+      if (codeError) fields.reference_code = codeError
     }
-
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      return badRequest('email must be a valid email address')
+    if (hasId && (typeof input.id !== 'string' || !isUuid(id))) {
+      fields.id = 'Enter a valid reservation ID.'
     }
+    if (Object.keys(fields).length > 0) return validationError(fields)
+    const email = (input.email as string).trim().toLowerCase()
 
     const admin = getAdminClient()
 
@@ -51,7 +59,7 @@ Deno.serve(async (req: Request) => {
       query = query.eq('reference_code', referenceCode)
     } else {
       if (!id || !isUuid(id)) {
-        return badRequest('id must be a valid UUID')
+        return validationError({ id: 'Enter a valid reservation ID.' })
       }
       query = query.eq('id', id)
     }
@@ -63,10 +71,11 @@ Deno.serve(async (req: Request) => {
       return notFound('No reservation found')
     }
 
-    const guestEmail = (reservation.guest as unknown as { email?: string })?.email ?? ''
-    if (guestEmail.toLowerCase() !== email.toLowerCase()) {
+    const guestEmail = reservation.guest_email ?? reservation.guest?.email
+    if (!guestEmail || guestEmail.toLowerCase() !== email.toLowerCase()) {
       return unauthorized('Email does not match the reservation')
     }
+    reservation.guest = reservationGuestContact(reservation as unknown as Parameters<typeof reservationGuestContact>[0])
 
     return new Response(
       JSON.stringify({ reservation }),

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useId, type ReactNode } from 'react'
 
 const inputClass =
   'w-full rounded-lg border border-[#ECECEC] bg-white px-3.5 py-2.5 font-body text-[13px] text-[#0A1F44] outline-none transition-colors focus:border-[#0A1F44]'
@@ -16,19 +16,27 @@ export function Field({
   placeholder?: string
   hint?: string
 }) {
+  const controlId = useId()
+  const hintId = hint ? `${controlId}-hint` : undefined
   return (
-    <label className="block">
-      <span className="mb-1.5 block font-body text-[12px] font-medium text-[#0A1F44]">
+    <div className="block">
+      <label htmlFor={controlId} className="mb-1.5 block font-body text-[12px] font-medium text-[#0A1F44]">
         {label}
-      </span>
+      </label>
       <input
+        id={controlId}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
+        maxLength={5000}
+        aria-describedby={hintId}
         className={inputClass}
       />
-      {hint && <span className="mt-1 block font-body text-[11px] text-[#757575]">{hint}</span>}
-    </label>
+      {hint && <span id={hintId} className="mt-1 block font-body text-[11px] text-[#757575]">{hint}</span>}
+      <span className="mt-1 block text-right font-body text-[10px] text-[#757575]" aria-live="polite">
+        {value.length}/5,000
+      </span>
+    </div>
   )
 }
 
@@ -47,20 +55,28 @@ export function TextAreaField({
   rows?: number
   hint?: string
 }) {
+  const controlId = useId()
+  const hintId = hint ? `${controlId}-hint` : undefined
   return (
-    <label className="block">
-      <span className="mb-1.5 block font-body text-[12px] font-medium text-[#0A1F44]">
+    <div className="block">
+      <label htmlFor={controlId} className="mb-1.5 block font-body text-[12px] font-medium text-[#0A1F44]">
         {label}
-      </span>
+      </label>
       <textarea
+        id={controlId}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
         rows={rows}
+        maxLength={5000}
+        aria-describedby={hintId}
         className={`${inputClass} resize-y`}
       />
-      {hint && <span className="mt-1 block font-body text-[11px] text-[#757575]">{hint}</span>}
-    </label>
+      {hint && <span id={hintId} className="mt-1 block font-body text-[11px] text-[#757575]">{hint}</span>}
+      <span className="mt-1 block text-right font-body text-[10px] text-[#757575]" aria-live="polite">
+        {value.length}/5,000
+      </span>
+    </div>
   )
 }
 

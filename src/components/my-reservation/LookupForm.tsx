@@ -1,10 +1,18 @@
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { motion } from "framer-motion"
 import { Search, Loader2, Mail, KeyRound } from "lucide-react"
 import { cn } from "../../lib/cn"
+import { validateReservationCode } from "../../../supabase/functions/_shared/guestRules"
+import {
+  presentGuestFieldErrors,
+  presentReservationCodeError,
+  validateGuestFieldsForDisplay,
+} from "../../lib/guestValidationMessages"
+import { ValidatedField } from "../ui/ValidatedField"
 
 interface LookupFormProps {
-  onFound: (reservation: { id: string; email: string }) => void
+  onFound: (reservation: { id: string; email: string }) =>
+    Promise<Record<string, string> | void> | Record<string, string> | void
   onError: (message: string) => void
   onSearching: (searching: boolean) => void
   searching: boolean
@@ -14,21 +22,63 @@ export function LookupForm({ onFound, onError, onSearching, searching }: LookupF
   const [code, setCode] = useState("")
   const [email, setEmail] = useState("")
   const [focused, setFocused] = useState<string | null>(null)
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
+  const submitLockRef = useRef(false)
 
-  function handleSubmit(e: React.FormEvent) {
+  function validateField(field: "reference_code" | "email", value: string) {
+    const message = field === "reference_code"
+      ? presentReservationCodeError(validateReservationCode(value))
+      : validateGuestFieldsForDisplay({ email: value }, { requiredFields: ["email"] }).email
+    setFieldErrors((previous) => {
+      const next = { ...previous }
+      if (message) next[field] = message
+      else delete next[field]
+      return next
+    })
+    return message
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     onError("")
 
-    if (!code.trim()) {
-      onError("Please enter your reservation code.")
+    const nextErrors: Record<string, string> = {}
+    const codeError = presentReservationCodeError(validateReservationCode(code))
+    const emailError = validateGuestFieldsForDisplay(
+      { email },
+      { requiredFields: ["email"] },
+    ).email
+    if (codeError) nextErrors.reference_code = codeError
+    if (emailError) nextErrors.email = emailError
+    setFieldErrors(nextErrors)
+    if (Object.keys(nextErrors).length > 0) {
+      document.getElementById(Object.keys(nextErrors)[0])?.focus()
       return
     }
-    if (!email.trim()) {
-      onError("Please enter the email address you used to book.")
-      return
-    }
+    if (submitLockRef.current) return
+    submitLockRef.current = true
     onSearching(true)
-    onFound({ id: code.trim(), email: email.trim() })
+    try {
+      const serverErrors = await onFound({
+        id: code.trim().toUpperCase(),
+        email: email.trim().toLowerCase(),
+      })
+      if (serverErrors && Object.keys(serverErrors).length > 0) {
+        const displayErrors = {
+          ...presentGuestFieldErrors(serverErrors),
+          ...(serverErrors.reference_code
+            ? { reference_code: "Please enter a valid reservation code." }
+            : {}),
+        }
+        setFieldErrors(displayErrors)
+        document.getElementById(Object.keys(displayErrors)[0])?.focus()
+      }
+    } catch {
+      onError("Unable to look up this reservation. Please try again.")
+      onSearching(false)
+    } finally {
+      submitLockRef.current = false;
+    }
   }
 
   return (
@@ -49,54 +99,89 @@ export function LookupForm({ onFound, onError, onSearching, searching }: LookupF
           </div>
 
           <form onSubmit={handleSubmit} noValidate>
-            <label className="font-body text-sm font-medium text-on-surface block mb-2">
-              Reservation Code
-            </label>
-            <div className={cn(
-              "relative flex items-center rounded-xl border transition-all duration-200",
-              focused === "code"
-                ? "border-primary ring-[3px] ring-primary/10"
-                : "border-outline-variant hover:border-outline",
-            )}>
-              <KeyRound size={16} className="absolute left-4 text-on-surface-variant/40" />
-              <input
-                type="text"
-                value={code}
-                onChange={(e) => setCode(e.target.value.toUpperCase())}
-                onFocus={() => setFocused("code")}
-                onBlur={() => setFocused(null)}
-                placeholder="KRB-XXXXXXXX"
-                className="w-full pl-11 pr-4 py-4 bg-transparent font-body text-body-md text-on-surface placeholder:text-on-surface-variant/30 focus:outline-none tracking-wide"
-                autoComplete="off"
-                disabled={searching}
-              />
-            </div>
+            <ValidatedField
+              id="reference_code"
+              label="Reservation Code"
+              error={fieldErrors.reference_code}
+              labelClassName="font-body text-sm font-medium text-on-surface block mb-2"
+              className="w-full pl-11 pr-4 py-4 bg-transparent font-body text-body-md text-on-surface placeholder:text-on-surface-variant/30 focus:outline-none tracking-wide"
+              invalidClassName=""
+            >
+              {(fieldProps) => (
+                <div className={cn(
+                  "relative flex items-center rounded-xl border transition-all duration-200",
+                  fieldErrors.reference_code
+                    ? "border-red-500"
+                    : focused === "code"
+                      ? "border-primary ring-[3px] ring-primary/10"
+                      : "border-outline-variant hover:border-outline",
+                )}>
+                  <KeyRound size={16} className="absolute left-4 text-on-surface-variant/40" />
+                  <input
+                    {...fieldProps}
+                    type="text"
+                    value={code}
+                    onChange={(e) => {
+                      setCode(e.target.value.toUpperCase())
+                      if (fieldErrors.reference_code) {
+                        validateField("reference_code", e.target.value)
+                      }
+                    }}
+                    onFocus={() => setFocused("code")}
+                    onBlur={() => {
+                      setFocused(null)
+                      validateField("reference_code", code)
+                    }}
+                    placeholder="KRB-XXXXXXXX"
+                    autoComplete="off"
+                    disabled={searching}
+                  />
+                </div>
+              )}
+            </ValidatedField>
             <p className="font-body text-xs text-on-surface-variant/50 mt-2.5 pl-1">
               Sent to your mobile number after you book (e.g. KRB-3F9A2B7).
             </p>
 
-            <label className="font-body text-sm font-medium text-on-surface block mb-2 mt-6">
-              Email Address
-            </label>
-            <div className={cn(
-              "relative flex items-center rounded-xl border transition-all duration-200",
-              focused === "email"
-                ? "border-primary ring-[3px] ring-primary/10"
-                : "border-outline-variant hover:border-outline",
-            )}>
-              <Mail size={16} className="absolute left-4 text-on-surface-variant/40" />
-              <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                onFocus={() => setFocused("email")}
-                onBlur={() => setFocused(null)}
-                placeholder="you@example.com"
-                className="w-full pl-11 pr-4 py-4 bg-transparent font-body text-body-md text-on-surface placeholder:text-on-surface-variant/30 focus:outline-none"
-                autoComplete="email"
-                disabled={searching}
-              />
-            </div>
+            <ValidatedField
+              id="email"
+              label="Email Address"
+              error={fieldErrors.email}
+              labelClassName="font-body text-sm font-medium text-on-surface block mb-2 mt-6"
+              className="w-full pl-11 pr-4 py-4 bg-transparent font-body text-body-md text-on-surface placeholder:text-on-surface-variant/30 focus:outline-none"
+              invalidClassName=""
+            >
+              {(fieldProps) => (
+                <div className={cn(
+                  "relative flex items-center rounded-xl border transition-all duration-200",
+                  fieldErrors.email
+                    ? "border-red-500"
+                    : focused === "email"
+                      ? "border-primary ring-[3px] ring-primary/10"
+                      : "border-outline-variant hover:border-outline",
+                )}>
+                  <Mail size={16} className="absolute left-4 text-on-surface-variant/40" />
+                  <input
+                    {...fieldProps}
+                    type="email"
+                    inputMode="email"
+                    value={email}
+                    onChange={(e) => {
+                      setEmail(e.target.value)
+                      if (fieldErrors.email) validateField("email", e.target.value)
+                    }}
+                    onFocus={() => setFocused("email")}
+                    onBlur={() => {
+                      setFocused(null)
+                      validateField("email", email)
+                    }}
+                    placeholder="you@example.com"
+                    autoComplete="email"
+                    disabled={searching}
+                  />
+                </div>
+              )}
+            </ValidatedField>
             <p className="font-body text-xs text-on-surface-variant/50 mt-2.5 pl-1">
               The email address you used when booking.
             </p>

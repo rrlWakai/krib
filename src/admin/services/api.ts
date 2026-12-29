@@ -19,7 +19,38 @@ import type {
 import type { SiteSettings } from '../../services/api/settings'
 
 const RESERVATION_SELECT =
-  'id, reference_code, villa_id, guest_id, guest_count, status, special_requests, terms_accepted, privacy_accepted, arrival_datetime, checkout_datetime, created_at, updated_at, approved_at, approved_by, declined_at, declined_by, cancelled_at, cancelled_by, completed_at, is_party, additional_guest_fee, party_fee, total_amount, guest:guests(id, full_name, email, phone, created_at), villa:villas(id, name, slug, description, base_price, max_guests, is_active, created_at, updated_at)'
+  'id, reference_code, villa_id, guest_id, guest_count, guest_full_name, guest_email, guest_phone, guest_contact_snapshot_source, status, special_requests, terms_accepted, privacy_accepted, arrival_datetime, checkout_datetime, created_at, updated_at, approved_at, approved_by, declined_at, declined_by, cancelled_at, cancelled_by, completed_at, is_party, additional_guest_fee, party_fee, total_amount, guest:guests(id, created_at, full_name, email, phone), villa:villas(id, name, slug, description, base_price, max_guests, is_active, created_at, updated_at)'
+
+type ReservationContactSnapshot = {
+  guest_full_name: string | null
+  guest_email: string | null
+  guest_phone: string | null
+  guest_contact_snapshot_source:
+    | 'captured_at_booking'
+    | 'legacy_profile_unverified'
+    | 'legacy_unavailable'
+  guest: {
+    id: string
+    created_at: string
+    full_name?: string | null
+    email?: string | null
+    phone?: string | null
+  }
+}
+
+function applyReservationContactSnapshot<T extends ReservationContactSnapshot>(
+  reservation: T,
+): Omit<T, 'guest_full_name' | 'guest_email' | 'guest_phone'> {
+  return {
+    ...reservation,
+    guest: {
+      ...reservation.guest,
+      full_name: reservation.guest_full_name ?? reservation.guest.full_name ?? '',
+      email: reservation.guest_email ?? reservation.guest.email ?? '',
+      phone: reservation.guest_phone ?? reservation.guest.phone ?? '',
+    },
+  }
+}
 
 export interface AdminUserRecord {
   id: string
@@ -61,7 +92,8 @@ export async function fetchAllReservations(): Promise<Reservation[]> {
     .order('created_at', { ascending: false })
 
   if (error) throw new Error(error.message)
-  return (data ?? []) as unknown as Reservation[]
+  return ((data ?? []) as unknown as (Reservation & ReservationContactSnapshot)[])
+    .map(applyReservationContactSnapshot) as unknown as Reservation[]
 }
 
 export async function fetchReservationById(id: string): Promise<Reservation | null> {
@@ -73,7 +105,9 @@ export async function fetchReservationById(id: string): Promise<Reservation | nu
     .maybeSingle()
 
   if (error) throw new Error(error.message)
-  return (data ?? null) as unknown as Reservation | null
+  return data
+    ? applyReservationContactSnapshot(data as unknown as Reservation & ReservationContactSnapshot) as unknown as Reservation
+    : null
 }
 
 export async function fetchVillas(): Promise<Villa[]> {
@@ -113,10 +147,18 @@ export async function fetchSmsLogs(): Promise<SmsLog[]> {
   const supabase = getSupabaseClient()
   const { data, error } = await supabase
     .from('sms_logs')
-    .select('*, reservation:reservations(reference_code, guest:guests(id, full_name, email, phone, created_at))')
+    .select('*, reservation:reservations(reference_code, guest_full_name, guest_email, guest_phone, guest_contact_snapshot_source, guest:guests(id, created_at, full_name, email, phone))')
     .order('created_at', { ascending: false })
   if (error) throw new Error(error.message)
-  return (data ?? []) as SmsLog[]
+  return ((data ?? []) as unknown as {
+    id: string
+    reservation: (ReservationContactSnapshot & { reference_code: string }) | null
+  }[]).map((log) => ({
+    ...log,
+    reservation: log.reservation
+      ? applyReservationContactSnapshot(log.reservation)
+      : null,
+  })) as unknown as SmsLog[]
 }
 
 export async function fetchAuditLogs(): Promise<AuditLog[]> {

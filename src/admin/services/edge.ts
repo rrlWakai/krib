@@ -4,6 +4,7 @@ import { getSupabaseClient } from '../../lib/supabase/client'
 export interface AdminFunctionError {
   code: string
   message: string
+  fields?: Record<string, string>
 }
 
 export async function invokeAdminFunction<T>(
@@ -18,12 +19,17 @@ export async function invokeAdminFunction<T>(
     if (error instanceof FunctionsHttpError) {
       const payload = (await error.context
         .json()
-        .catch(() => null)) as { code?: string; message?: string } | null
+        .catch(() => null)) as {
+          code?: string
+          message?: string
+          fields?: Record<string, string>
+        } | null
       return {
         data: null,
         error: {
           code: payload?.code ?? 'REQUEST_FAILED',
           message: payload?.message ?? 'Request failed',
+          ...(payload?.fields ? { fields: payload.fields } : {}),
         },
       }
     }

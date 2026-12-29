@@ -1,6 +1,7 @@
 import { handleCors, corsHeaders } from '../_shared/cors.ts'
-import { badRequest, methodNotAllowed, internalError } from '../_shared/errors.ts'
+import { methodNotAllowed, internalError, validationError } from '../_shared/errors.ts'
 import { getAdminClient } from '../_shared/adminClient.ts'
+import { validateGuestFields } from '../_shared/guestRules.ts'
 
 const STAY_HOURS = 21
 
@@ -30,27 +31,53 @@ Deno.serve(async (req: Request) => {
   try {
     const url = new URL(req.url)
     const villaSlug = (url.searchParams.get('villa') ?? '').trim()
-    if (!villaSlug) return badRequest('Missing required query parameter: villa')
-
+    const hasArrival = url.searchParams.has('arrival')
+    const hasCheckout = url.searchParams.has('checkout')
     const arrivalRaw = url.searchParams.get('arrival')?.trim()
     const checkoutRaw = url.searchParams.get('checkout')?.trim()
+    const fields: Record<string, string> = {}
+    if (!villaSlug) fields.villa_id = 'Choose a villa.'
+    if (hasArrival && !arrivalRaw) {
+      fields.arrival_datetime = 'Choose a valid arrival date and time in the future.'
+    }
+    if (hasCheckout && !checkoutRaw) {
+      fields.checkout_datetime = 'Choose a valid checkout date and time.'
+    }
 
     let arrival: Date | null = null
     let checkout: Date | null = null
 
     if (arrivalRaw) {
-      arrival = new Date(arrivalRaw)
-      if (Number.isNaN(arrival.getTime())) {
-        return badRequest('arrival must be a valid ISO 8601 datetime')
+      const arrivalError = validateGuestFields(
+        { arrival_datetime: arrivalRaw },
+        { requiredFields: ['arrival_datetime'] },
+      ).arrival_datetime
+      if (arrivalError) fields.arrival_datetime = arrivalError
+      else arrival = new Date(arrivalRaw)
+
+      if (checkoutRaw) {
+        checkout = new Date(checkoutRaw)
+        if (!/^\d{4}-\d{2}-\d{2}T/.test(checkoutRaw) || Number.isNaN(checkout.getTime())) {
+          fields.checkout_datetime = 'Choose a valid checkout date and time.'
+        }
+      } else if (arrival) {
+        checkout = new Date(arrival.getTime() + STAY_HOURS * 3600000)
       }
-      checkout = checkoutRaw ? new Date(checkoutRaw) : new Date(arrival.getTime() + STAY_HOURS * 3600000)
-      if (checkoutRaw && Number.isNaN(checkout.getTime())) {
-        return badRequest('checkout must be a valid ISO 8601 datetime')
+
+      if (arrival && checkout && checkout.getTime() <= arrival.getTime()) {
+        fields.checkout_datetime = 'Checkout must be after arrival.'
       }
-      if (checkout.getTime() <= arrival.getTime()) {
-        return badRequest('checkout must be after arrival')
+      if (
+        arrival &&
+        checkout &&
+        checkout.getTime() !== arrival.getTime() + STAY_HOURS * 3600000
+      ) {
+        fields.checkout_datetime = 'Checkout must be 21 hours after arrival.'
       }
+    } else if (checkoutRaw) {
+      fields.checkout_datetime = 'Checkout requires a valid arrival date and time.'
     }
+    if (Object.keys(fields).length > 0) return validationError(fields)
 
     const admin = getAdminClient()
 
@@ -62,7 +89,7 @@ Deno.serve(async (req: Request) => {
       .maybeSingle()
 
     if (villaError) throw villaError
-    if (!villa) return badRequest(`Villa not found: ${villaSlug}`)
+    if (!villa) return validationError({ villa_id: 'Choose an active villa.' })
 
     const now = new Date().toISOString()
 
@@ -82,7 +109,7 @@ Deno.serve(async (req: Request) => {
     const { data: reservations, error: reservationsError } = await query
     if (reservationsError) throw reservationsError
 
-    const candidates: any[] = reservations ?? []
+    const candidates = reservations ?? []
     const booked = arrival && checkout
       ? candidates.filter((reservation) =>
           overlapIntervals(

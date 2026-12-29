@@ -76,11 +76,12 @@ export function MyReservationPage() {
       setReservation(result)
       setPageStep("result")
     } else if (resultError) {
-      setError(resultError)
+      setError(res.error?.fields ? "" : resultError)
     } else {
       setError("No reservation found with that code and email. Please double-check and try again.")
     }
     setSearching(false)
+    return res.error?.fields
   }, [])
 
   function handleReset() {

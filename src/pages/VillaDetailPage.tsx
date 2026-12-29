@@ -33,6 +33,7 @@ import { VillaAvailabilityCalendar } from "../components/ui/VillaAvailabilityCal
 import { getIcon } from "../lib/iconMap";
 import { cn } from "../lib/cn";
 import { isKrib1, isKrib2 } from "../lib/bookingTime";
+import { getConfiguredPartyFee } from "../lib/partyFee";
 
 function ParallaxImg({
   src,
@@ -71,7 +72,7 @@ export function VillaDetailPage() {
   const { liveVillas } = useLiveVillas();
   const { settings: siteSettings } = useSiteSettings();
   const { content: websiteContent } = usePublishedWebsite();
-  const partyFeeAmount = siteSettings?.business?.party_fee ?? 5000;
+  const partyFeeAmount = getConfiguredPartyFee(siteSettings?.business?.party_fee);
 
   const villa = useMemo(() => {
     if (!staticVilla) return undefined;
@@ -845,7 +846,9 @@ export function VillaDetailPage() {
             name: villa.name,
             priceDetails: villa.priceDetails,
             maxGuests: villa.maxGuests,
-            partyFeeLabel: formatPeso(partyFeeAmount),
+            partyFeeLabel: partyFeeAmount === undefined
+              ? "Unavailable"
+              : formatPeso(partyFeeAmount),
           }}
           partyFeeActive={partyFeeActive}
           partyFeeAmount={partyFeeAmount}

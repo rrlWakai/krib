@@ -2,8 +2,23 @@ node_modules
 dist
 .env
 .env.local
+.env.example
+ environment.md
+security.md
 .env.production
 *.log
 .DS_Store
 Thumbs.db
 *.tsbuildinfo
+krib-fullstack-validation-prompt.md
+test-results/
+/Project_KribBeverly/
+
+# Ignore all Markdown documentation
+*.md
+# Supabase secrets and local environment
+supabase/.env
+supabase/.env.*
+supabase/.temp/
+supabase/.branches/
+supabase/.profiles/

@@ -265,12 +265,21 @@ export type Database = {
           cancelled_by: string | null
           checkout_datetime: string
           completed_at: string | null
+          completed_by: string | null
           created_at: string
           declined_at: string | null
           declined_by: string | null
+          guest_contact_snapshot_source: string
+          guest_email: string | null
+          guest_full_name: string | null
+          guest_phone: string | null
           guest_count: number
           guest_id: string
           id: string
+          is_party: boolean
+          additional_guest_fee: number
+          party_fee: number
+          total_amount: number
           privacy_accepted: boolean
           reference_code: string
           special_requests: string
@@ -288,12 +297,21 @@ export type Database = {
           cancelled_by?: string | null
           checkout_datetime: string
           completed_at?: string | null
+          completed_by?: string | null
           created_at?: string
           declined_at?: string | null
           declined_by?: string | null
+          guest_contact_snapshot_source: string
+          guest_email?: string | null
+          guest_full_name?: string | null
+          guest_phone?: string | null
           guest_count: number
           guest_id: string
           id?: string
+          is_party?: boolean
+          additional_guest_fee?: number
+          party_fee?: number
+          total_amount?: number
           privacy_accepted?: boolean
           reference_code: string
           special_requests?: string
@@ -311,12 +329,21 @@ export type Database = {
           cancelled_by?: string | null
           checkout_datetime?: string
           completed_at?: string | null
+          completed_by?: string | null
           created_at?: string
           declined_at?: string | null
           declined_by?: string | null
+          guest_contact_snapshot_source?: string
+          guest_email?: string | null
+          guest_full_name?: string | null
+          guest_phone?: string | null
           guest_count?: number
           guest_id?: string
           id?: string
+          is_party?: boolean
+          additional_guest_fee?: number
+          party_fee?: number
+          total_amount?: number
           privacy_accepted?: boolean
           reference_code?: string
           special_requests?: string
@@ -337,6 +364,13 @@ export type Database = {
           {
             foreignKeyName: "reservations_cancelled_by_fkey"
             columns: ["cancelled_by"]
+            isOneToOne: false
+            referencedRelation: "admin_users"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "reservations_completed_by_fkey"
+            columns: ["completed_by"]
             isOneToOne: false
             referencedRelation: "admin_users"
             referencedColumns: ["id"]
@@ -586,6 +620,25 @@ export type Database = {
       approve_admin_user: {
         Args: { target_admin_id: string }
         Returns: Database["public"]["Tables"]["admin_users"]["Row"]
+      }
+      create_manual_reservation: {
+        Args: {
+          p_villa_id: string
+          p_guest_id: string
+          p_arrival_datetime: string
+          p_special_requests: string | null
+          p_is_party: boolean
+          p_admin_user_id: string
+          p_guest_count: number
+          p_adults: number
+          p_children: number
+          p_infants: number
+          p_pets: number
+          p_guest_full_name: string
+          p_guest_email: string
+          p_guest_phone: string
+        }
+        Returns: Database["public"]["Tables"]["reservations"]["Row"]
       }
       is_admin: { Args: never; Returns: boolean }
       is_owner: { Args: never; Returns: boolean }

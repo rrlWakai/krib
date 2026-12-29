@@ -1,14 +1,8 @@
 import { handleCors, corsHeaders } from '../_shared/cors.ts'
-import { badRequest, methodNotAllowed, internalError } from '../_shared/errors.ts'
-import { requireBody } from '../_shared/validate.ts'
+import { methodNotAllowed, internalError, validationError } from '../_shared/errors.ts'
 import { getAdminClient } from '../_shared/adminClient.ts'
 import { getAdminUser } from '../_shared/auth.ts'
 import { isUuid, writeAudit } from '../_shared/reservations.ts'
-
-interface DeleteInput {
-  reservation_id: string
-  [key: string]: unknown
-}
 
 Deno.serve(async (req: Request) => {
   const cors = handleCors(req)
@@ -21,12 +15,15 @@ Deno.serve(async (req: Request) => {
     const adminUser = auth.admin
 
     const parsed = await req.json().catch(() => null)
-    const check = requireBody<DeleteInput>(parsed, ['reservation_id'])
-    if (!check.ok) return check.response
-
-    const reservationId = String(check.data.reservation_id).trim()
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return validationError({ reservation_id: 'Enter a valid reservation ID.' })
+    }
+    const input = parsed as Record<string, unknown>
+    const reservationId = typeof input.reservation_id === 'string'
+      ? input.reservation_id.trim()
+      : ''
     if (!isUuid(reservationId)) {
-      return badRequest('reservation_id must be a valid UUID')
+      return validationError({ reservation_id: 'Enter a valid reservation ID.' })
     }
 
     const admin = getAdminClient()

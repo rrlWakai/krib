@@ -45,12 +45,15 @@ export function StickyReservationCard({
   });
 
   const basePrice = parsePrice(price);
-  const partyFee = partyFeeAmount ?? 5000;
-  const total = partyFeeActive ? basePrice + partyFee : basePrice;
+  const partyFeeAvailable = typeof partyFeeAmount === "number" &&
+    Number.isFinite(partyFeeAmount) && partyFeeAmount >= 0;
+  const partyFee = partyFeeAvailable ? partyFeeAmount : 0;
+  const partyFeeEnabled = !!partyFeeActive && partyFeeAvailable;
+  const total = partyFeeEnabled ? basePrice + partyFee : basePrice;
   const krib1 = !!villaId && isKrib1(villaId);
   const totalGuests = guests.adults + guests.children;
   const additionalGuests = krib1 ? Math.max(0, totalGuests - KRIB1_STANDARD_CAPACITY) : 0;
-  const additionalGuestFee = (krib1 && !partyFeeActive) ? additionalGuests * KRIB1_ADDITIONAL_GUEST_FEE : 0;
+  const additionalGuestFee = (krib1 && !partyFeeEnabled) ? additionalGuests * KRIB1_ADDITIONAL_GUEST_FEE : 0;
   const displayTotal = total + additionalGuestFee;
 
   return (
@@ -104,6 +107,10 @@ export function StickyReservationCard({
                 villaName={villaName}
                 value={guests}
                 onChange={setGuests}
+                isKrib1={krib1}
+                additionalGuestFee={additionalGuestFee}
+                compact
+                idPrefix="property-guests"
               />
             </div>
           </div>
@@ -143,49 +150,54 @@ export function StickyReservationCard({
         {onPartyFeeToggle && (
           <button
             type="button"
-            onClick={() => onPartyFeeToggle(!partyFeeActive)}
+            disabled={!partyFeeAvailable}
+            onClick={() => onPartyFeeToggle(!partyFeeEnabled)}
             className={cn(
               "flex w-full items-center justify-between gap-4 py-2 rounded-lg border transition-colors duration-200 cursor-pointer",
-              partyFeeActive
+              partyFeeEnabled
                 ? "bg-primary/5 border-primary/20"
                 : "bg-surface-container-low border-outline-variant/30 hover:bg-surface-container hover:border-primary/20",
               "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 focus-visible:ring-offset-2",
             )}
             role="switch"
-            aria-checked={partyFeeActive}
+            aria-checked={partyFeeEnabled}
             aria-label="Toggle party fee"
           >
             <div className="flex items-center gap-3 shrink-0">
               <div className={cn(
                 "relative inline-flex h-6 w-11 items-center rounded-full transition-colors duration-300 ease-out shrink-0",
-                partyFeeActive ? "bg-primary" : "bg-outline/30",
+                partyFeeEnabled ? "bg-primary" : "bg-outline/30",
               )}>
                 <motion.span
                   layout
                   transition={{ type: "spring", stiffness: 500, damping: 30 }}
                   className={cn(
                     "inline-block h-4 w-4 rounded-full bg-white shadow-sm",
-                    partyFeeActive ? "translate-x-5.5" : "translate-x-1",
+                    partyFeeEnabled ? "translate-x-5.5" : "translate-x-1",
                   )}
                 />
               </div>
               <span className={cn(
                 "font-body text-body-md font-medium",
-                partyFeeActive ? "text-on-surface" : "text-on-surface-variant",
+                partyFeeEnabled ? "text-on-surface" : "text-on-surface-variant",
               )}>
                 Party fee
               </span>
             </div>
             <motion.span
-              key={partyFeeActive ? "active" : "inactive"}
+              key={partyFeeEnabled ? "active" : "inactive"}
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               className={cn(
                 "font-body text-body-md font-medium shrink-0",
-                partyFeeActive ? "text-primary" : "text-on-surface-variant/60",
+                partyFeeEnabled ? "text-primary" : "text-on-surface-variant/60",
               )}
             >
-              {partyFeeActive ? formatPrice(partyFee) : <span className="text-on-surface-variant/40">₱5,000</span>}
+              {!partyFeeAvailable
+                ? "Unavailable"
+                : partyFeeEnabled
+                  ? formatPrice(partyFee)
+                  : <span className="text-on-surface-variant/40">{formatPrice(partyFee)}</span>}
             </motion.span>
           </button>
         )}

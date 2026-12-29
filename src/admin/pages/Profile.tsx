@@ -10,6 +10,8 @@ import {
   isSupportedAvatarUrl,
   normalizeAvatarExtension,
 } from "../../lib/supabase/helpers";
+import { validateGuestFieldsForDisplay } from "../../lib/guestValidationMessages";
+import { ValidatedField } from "../../components/ui/ValidatedField";
 
 type Notice = {
   section: "profile" | "email" | "password";
@@ -17,7 +19,6 @@ type Notice = {
   message: string;
 } | null;
 
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_AVATAR_SIZE = 5 * 1024 * 1024;
 
 function profileNameFrom(userName: unknown, adminName: string | undefined) {
@@ -56,10 +57,12 @@ export default function ProfilePage() {
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [avatarPreview, setAvatarPreview] = useState("");
   const [avatarError, setAvatarError] = useState(false);
+  const [avatarFieldError, setAvatarFieldError] = useState("");
   const [saving, setSaving] = useState<"profile" | "email" | "password" | null>(
     null,
   );
   const [notice, setNotice] = useState<Notice>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [removing, setRemoving] = useState(false);
   // Mirrors the latest known avatar URL so the UI reflects upload/removal
   // immediately (AuthContext does not re-sync user metadata on
@@ -93,49 +96,82 @@ export default function ProfilePage() {
     setNotice(next);
   }
 
+  function setFieldError(field: string, message: string | null) {
+    setFieldErrors((previous) => {
+      const next = { ...previous };
+      if (message) next[field] = message;
+      else delete next[field];
+      return next;
+    });
+  }
+
+  function validatePasswordField(
+    field: "current_password" | "new_password" | "confirm_password",
+    value: string,
+    nextPassword = newPassword,
+  ): string | null {
+    if (field === "current_password") {
+      return value.trim() ? null : "Enter your current password.";
+    }
+    if (field === "new_password") {
+      return value.length >= 8 && /[a-z]/.test(value) && /[A-Z]/.test(value) && /\d/.test(value)
+        ? null
+        : "Use at least 8 characters with uppercase, lowercase, and a number.";
+    }
+    if (!value) return "Confirm your new password.";
+    return value === nextPassword ? null : "New password and confirmation do not match.";
+  }
+
   async function saveProfile(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const name = displayName.trim();
-    if (name.length < 2) {
-      setFeedback({
-        section: "profile",
-        type: "error",
-        message: "Display name must contain at least 2 characters.",
-      });
+    const nameError = name.length < 2 || name.length > 100
+      ? "Display name must contain 2 to 100 characters."
+      : null;
+    setFieldError("display_name", nameError);
+    if (nameError) {
+      document.getElementById("display_name")?.focus();
       return;
     }
     if (!user) return;
 
     setSaving("profile");
     setFeedback(null);
-    const { error } = await supabase.auth.updateUser({
-      data: { ...user.user_metadata, full_name: name },
-    });
-    setSaving(null);
-    setFeedback(
-      error
-        ? { section: "profile", type: "error", message: error.message }
-        : {
-            section: "profile",
-            type: "success",
-            message: "Display name saved.",
-          },
-    );
+    try {
+      const { error } = await supabase.auth.updateUser({
+        data: { ...user.user_metadata, full_name: name },
+      });
+      setFeedback(
+        error
+          ? { section: "profile", type: "error", message: error.message }
+          : {
+              section: "profile",
+              type: "success",
+              message: "Display name saved.",
+            },
+      );
+    } catch {
+      setFeedback({
+        section: "profile",
+        type: "error",
+        message: "Unable to update your display name. Please try again.",
+      });
+    } finally {
+      setSaving(null);
+    }
   }
 
   async function chooseAvatar(file: File | null) {
     if (!file) return;
 
     if (!isSupportedAvatarFile(file) || file.size > MAX_AVATAR_SIZE) {
-      setFeedback({
-        section: "profile",
-        type: "error",
-        message: "Choose a JPG, PNG, WebP, or AVIF image smaller than 5 MB.",
-      });
+      setAvatarFieldError("Choose a JPG, PNG, WebP, or AVIF image no larger than 5 MB.");
+      document.getElementById("avatar_file")?.focus();
       return;
     }
 
     if (avatarPreview) URL.revokeObjectURL(avatarPreview);
+    setAvatarFieldError("");
     setAvatarError(false);
     setAvatarFile(file);
     setAvatarPreview(URL.createObjectURL(file));
@@ -267,100 +303,120 @@ export default function ProfilePage() {
   async function saveEmail(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const nextEmail = email.trim().toLowerCase();
-    if (!EMAIL_PATTERN.test(nextEmail)) {
-      setFeedback({
-        section: "email",
-        type: "error",
-        message: "Enter a valid email address.",
-      });
+    const emailError = validateGuestFieldsForDisplay({ email: nextEmail }).email;
+    if (emailError) {
+      setFieldError("email", emailError);
+      document.getElementById("email")?.focus();
       return;
     }
     if (nextEmail === user?.email) {
-      setFeedback({
-        section: "email",
-        type: "error",
-        message: "Enter a different email address to update it.",
-      });
+      setFieldError("email", "Enter a different email address to update it.");
+      document.getElementById("email")?.focus();
       return;
     }
 
+    setFieldError("email", null);
     setSaving("email");
     setFeedback(null);
-    const { error } = await supabase.auth.updateUser({ email: nextEmail });
-    setSaving(null);
-    setFeedback(
-      error
-        ? { section: "email", type: "error", message: error.message }
-        : {
-            section: "email",
-            type: "success",
-            message:
-              "Confirmation email sent. Your email changes after you confirm it.",
-          },
-    );
+    try {
+      const { error } = await supabase.auth.updateUser({ email: nextEmail });
+      setFeedback(
+        error
+          ? { section: "email", type: "error", message: error.message }
+          : {
+              section: "email",
+              type: "success",
+              message:
+                "Confirmation email sent. Your email changes after you confirm it.",
+            },
+      );
+    } catch {
+      setFeedback({
+        section: "email",
+        type: "error",
+        message: "Unable to update your email. Please try again.",
+      });
+    } finally {
+      setSaving(null);
+    }
   }
 
   async function savePassword(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!user?.email) return;
-    if (
-      newPassword.length < 8 ||
-      !/[a-z]/.test(newPassword) ||
-      !/[A-Z]/.test(newPassword) ||
-      !/\d/.test(newPassword)
-    ) {
-      setFeedback({
-        section: "password",
-        type: "error",
-        message:
-          "Use at least 8 characters with uppercase, lowercase, and a number.",
-      });
-      return;
+    const errors: Record<string, string> = {};
+    for (const [field, value] of [
+      ["current_password", currentPassword],
+      ["new_password", newPassword],
+      ["confirm_password", confirmPassword],
+    ] as const) {
+      const message = validatePasswordField(field, value, newPassword);
+      if (message) errors[field] = message;
     }
-    if (newPassword !== confirmPassword) {
-      setFeedback({
-        section: "password",
-        type: "error",
-        message: "New password and confirmation do not match.",
-      });
+    setFieldErrors((previous) => {
+      const next = { ...previous };
+      for (const field of ["current_password", "new_password", "confirm_password"]) {
+        delete next[field];
+      }
+      return { ...next, ...errors };
+    });
+    if (Object.keys(errors).length > 0) {
+      document.getElementById(Object.keys(errors)[0])?.focus();
       return;
     }
 
     setSaving("password");
     setFeedback(null);
-    const { error: currentPasswordError } =
-      await supabase.auth.signInWithPassword({
+    try {
+      const { error: currentPasswordError } =
+        await supabase.auth.signInWithPassword({
         email: user.email,
         password: currentPassword,
       });
-    if (currentPasswordError) {
-      setSaving(null);
-      setFeedback({
-        section: "password",
-        type: "error",
-        message: "Current password is incorrect.",
-      });
-      return;
-    }
+      if (currentPasswordError) {
+        setFeedback({
+          section: "password",
+          type: "error",
+          message: "Current password is incorrect.",
+        });
+        setFieldError("current_password", "Current password is incorrect.");
+        document.getElementById("current_password")?.focus();
+        return;
+      }
 
-    const { error } = await supabase.auth.updateUser({ password: newPassword });
-    setSaving(null);
-    if (error) {
+      const { error } = await supabase.auth.updateUser({ password: newPassword });
+      if (error) {
+        setFeedback({
+          section: "password",
+          type: "error",
+          message: error.message,
+        });
+        return;
+      }
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      setFieldErrors((previous) => {
+        const next = { ...previous };
+        delete next.current_password;
+        delete next.new_password;
+        delete next.confirm_password;
+        return next;
+      });
+      setFeedback({
+        section: "password",
+        type: "success",
+        message: "Password updated.",
+      });
+    } catch {
       setFeedback({
         section: "password",
         type: "error",
-        message: error.message,
+        message: "Unable to update your password. Please try again.",
       });
-      return;
+    } finally {
+      setSaving(null);
     }
-    setCurrentPassword("");
-    setNewPassword("");
-    setConfirmPassword("");
-    setFeedback({
-      section: "password",
-      type: "success",
-      message: "Password updated.",
-    });
   }
 
   const initials = profileNameFrom(
@@ -429,9 +485,12 @@ export default function ProfilePage() {
                 <Camera size={13} />
                 Choose photo
                 <input
+                  id="avatar_file"
                   type="file"
                   accept="image/jpeg,image/png,image/webp,image/avif"
                   className="sr-only"
+                  aria-invalid={avatarFieldError ? true : undefined}
+                  aria-describedby={avatarFieldError ? "avatar_file-error" : undefined}
                   onChange={(event) =>
                     void chooseAvatar(event.target.files?.[0] ?? null)
                   }
@@ -461,22 +520,54 @@ export default function ProfilePage() {
               )}
             </div>
           </div>
+          {avatarFieldError && (
+            <p id="avatar_file-error" className="mb-4 font-body text-[12px] text-red-600" role="alert">
+              {avatarFieldError}
+            </p>
+          )}
 
           <form
             onSubmit={saveProfile}
+            noValidate
             className="flex flex-col gap-4 sm:flex-row sm:items-end"
           >
-            <label className="block flex-1">
-              <span className="mb-1.5 block font-body text-[12px] font-medium text-[#0A1F44]">
-                Display name
-              </span>
-              <input
-                value={displayName}
-                onChange={(event) => setDisplayName(event.target.value)}
-                maxLength={100}
+            <div className="flex-1">
+              <ValidatedField
+                id="display_name"
+                label="Display name"
+                error={fieldErrors.display_name}
                 className="w-full rounded-lg border border-[#ECECEC] bg-white px-3.5 py-2.5 font-body text-[13px] text-[#0A1F44] outline-none transition-colors focus:border-[#0A1F44]"
-              />
-            </label>
+                labelClassName="mb-1.5 block font-body text-[12px] font-medium text-[#0A1F44]"
+              >
+                {(control) => (
+                  <input
+                    {...control}
+                    value={displayName}
+                    maxLength={100}
+                    autoComplete="name"
+                    onBlur={() => setFieldError(
+                      "display_name",
+                      displayName.trim().length < 2
+                        ? "Display name must contain 2 to 100 characters."
+                        : null,
+                    )}
+                    onChange={(event) => {
+                      const next = event.target.value;
+                      setDisplayName(next);
+                      if (fieldErrors.display_name) {
+                        setFieldError(
+                          "display_name",
+                          next.trim().length < 2
+                            ? "Display name must contain 2 to 100 characters."
+                            : null,
+                        );
+                      }
+                    }}
+                    className={control.className}
+                  />
+                )}
+              </ValidatedField>
+            </div>
             <SaveButton loading={saving === "profile"}>Save name</SaveButton>
           </form>
         </section>
@@ -498,19 +589,43 @@ export default function ProfilePage() {
           {notice?.section === "email" && <Feedback notice={notice} />}
           <form
             onSubmit={saveEmail}
+            noValidate
             className="flex flex-col gap-4 sm:flex-row sm:items-end"
           >
-            <label className="block flex-1">
-              <span className="mb-1.5 block font-body text-[12px] font-medium text-[#0A1F44]">
-                Email
-              </span>
-              <input
-                type="email"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
+            <div className="flex-1">
+              <ValidatedField
+                id="email"
+                label="Email"
+                error={fieldErrors.email}
                 className="w-full rounded-lg border border-[#ECECEC] bg-white px-3.5 py-2.5 font-body text-[13px] text-[#0A1F44] outline-none transition-colors focus:border-[#0A1F44]"
-              />
-            </label>
+                labelClassName="mb-1.5 block font-body text-[12px] font-medium text-[#0A1F44]"
+              >
+                {(control) => (
+                  <input
+                    {...control}
+                    type="email"
+                    autoComplete="email"
+                    maxLength={254}
+                    value={email}
+                    onBlur={() => setFieldError(
+                      "email",
+                      validateGuestFieldsForDisplay({ email: email.trim().toLowerCase() }).email ?? null,
+                    )}
+                    onChange={(event) => {
+                      const next = event.target.value;
+                      setEmail(next);
+                      if (fieldErrors.email) {
+                        setFieldError(
+                          "email",
+                          validateGuestFieldsForDisplay({ email: next.trim().toLowerCase() }).email ?? null,
+                        );
+                      }
+                    }}
+                    className={control.className}
+                  />
+                )}
+              </ValidatedField>
+            </div>
             <SaveButton loading={saving === "email"}>Save email</SaveButton>
           </form>
         </section>
@@ -533,22 +648,62 @@ export default function ProfilePage() {
           {notice?.section === "password" && <Feedback notice={notice} />}
           <form
             onSubmit={savePassword}
+            noValidate
             className="grid grid-cols-1 gap-4 sm:grid-cols-2"
           >
             <PasswordField
+              id="current_password"
               label="Current password"
               value={currentPassword}
-              onChange={setCurrentPassword}
+              onChange={(value) => {
+                setCurrentPassword(value);
+                if (notice?.section === "password" && notice.type === "error") setFeedback(null);
+                if (fieldErrors.current_password) {
+                  setFieldError("current_password", validatePasswordField("current_password", value));
+                }
+              }}
+              error={fieldErrors.current_password}
+              onValidate={(value) => setFieldError(
+                "current_password",
+                validatePasswordField("current_password", value),
+              )}
             />
             <PasswordField
+              id="new_password"
               label="New password"
               value={newPassword}
-              onChange={setNewPassword}
+              onChange={(value) => {
+                setNewPassword(value);
+                if (notice?.section === "password" && notice.type === "error") setFeedback(null);
+                if (fieldErrors.new_password) {
+                  setFieldError("new_password", validatePasswordField("new_password", value));
+                }
+                if (confirmPassword && fieldErrors.confirm_password) {
+                  setFieldError("confirm_password", validatePasswordField("confirm_password", confirmPassword, value));
+                }
+              }}
+              error={fieldErrors.new_password}
+              onValidate={(value) => setFieldError(
+                "new_password",
+                validatePasswordField("new_password", value),
+              )}
             />
             <PasswordField
+              id="confirm_password"
               label="Confirm new password"
               value={confirmPassword}
-              onChange={setConfirmPassword}
+              onChange={(value) => {
+                setConfirmPassword(value);
+                if (notice?.section === "password" && notice.type === "error") setFeedback(null);
+                if (fieldErrors.confirm_password) {
+                  setFieldError("confirm_password", validatePasswordField("confirm_password", value));
+                }
+              }}
+              error={fieldErrors.confirm_password}
+              onValidate={(value) => setFieldError(
+                "confirm_password",
+                validatePasswordField("confirm_password", value),
+              )}
             />
             <div className="flex items-end">
               <SaveButton loading={saving === "password"}>
@@ -563,29 +718,40 @@ export default function ProfilePage() {
 }
 
 function PasswordField({
+  id,
   label,
   value,
   onChange,
+  error,
+  onValidate,
 }: {
+  id: string;
   label: string;
   value: string;
   onChange: (value: string) => void;
+  error?: string;
+  onValidate: (value: string) => void;
 }) {
   return (
-    <label className="block">
-      <span className="mb-1.5 block font-body text-[12px] font-medium text-[#0A1F44]">
-        {label}
-      </span>
-      <input
-        type="password"
-        autoComplete={
-          label === "Current password" ? "current-password" : "new-password"
-        }
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        className="w-full rounded-lg border border-[#ECECEC] bg-white px-3.5 py-2.5 font-body text-[13px] text-[#0A1F44] outline-none transition-colors focus:border-[#0A1F44]"
-      />
-    </label>
+    <ValidatedField
+      id={id}
+      label={label}
+      error={error}
+      className="w-full rounded-lg border border-[#ECECEC] bg-white px-3.5 py-2.5 font-body text-[13px] text-[#0A1F44] outline-none transition-colors focus:border-[#0A1F44]"
+      labelClassName="mb-1.5 block font-body text-[12px] font-medium text-[#0A1F44]"
+    >
+      {(control) => (
+        <input
+          {...control}
+          type="password"
+          autoComplete={id === "current_password" ? "current-password" : "new-password"}
+          value={value}
+          onBlur={() => onValidate(value)}
+          onChange={(event) => onChange(event.target.value)}
+          className={control.className}
+        />
+      )}
+    </ValidatedField>
   );
 }
 

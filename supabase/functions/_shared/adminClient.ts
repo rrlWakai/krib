@@ -1,8 +1,11 @@
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import type { Database } from '../../../src/types/generated/database.ts'
 
-let cachedClient: ReturnType<typeof createClient> | null = null
+export type AdminClient = SupabaseClient<Database>
 
-export function getAdminClient(): ReturnType<typeof createClient> {
+let cachedClient: AdminClient | null = null
+
+export function getAdminClient(): AdminClient {
   if (cachedClient) return cachedClient
 
   const supabaseUrl = Deno.env.get('SUPABASE_URL')
@@ -17,7 +20,7 @@ export function getAdminClient(): ReturnType<typeof createClient> {
     )
   }
 
-  cachedClient = createClient(supabaseUrl, serviceRoleKey, {
+  cachedClient = createClient<Database>(supabaseUrl, serviceRoleKey, {
     auth: {
       autoRefreshToken: false,
       persistSession: false,

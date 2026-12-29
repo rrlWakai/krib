@@ -1,8 +1,14 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { createManualReservation } from "../../services/mutations";
 import type { Reservation, Villa } from "../../types";
 import { formatManilaDateKey } from "../../services/calendarTime";
+import type { GuestField } from "../../../../supabase/functions/_shared/guestRules";
+import {
+  presentGuestFieldErrors,
+  validateGuestFieldsForDisplay,
+} from "../../../lib/guestValidationMessages";
+import { ValidatedField } from "../../../components/ui/ValidatedField";
 
 interface ManualBookingModalProps {
   open: boolean;
@@ -34,7 +40,9 @@ export default function ManualBookingModal({
   const [isParty, setIsParty] = useState(false);
   const [specialRequests, setSpecialRequests] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
+  const submitLockRef = useRef(false);
 
   useEffect(() => {
     if (!open) return;
@@ -49,7 +57,9 @@ export default function ManualBookingModal({
     setIsParty(false);
     setSpecialRequests("");
     setError(null);
+    setFieldErrors({});
     setSaving(false);
+    submitLockRef.current = false;
   }, [open, defaultVillaId, villas]);
 
   useEffect(() => {
@@ -78,25 +88,68 @@ export default function ManualBookingModal({
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setSaving(true);
-    setError(null);
-
-    const result = await createManualReservation({
+    if (submitLockRef.current) return;
+    const payload = {
       villa_id: villaId,
       arrival_date: arrivalDate,
-      full_name: fullName.trim(),
-      email: email.trim(),
-      phone: phone.trim(),
+      full_name: fullName,
+      email,
+      phone,
       adults: Number(adults),
       children: Number(children),
       infants: Number(infants),
       pets: Number(pets),
       is_party: isParty,
-      special_requests: specialRequests.trim(),
-    });
+      special_requests: specialRequests,
+    };
+    const nextErrors: Record<string, string> = {
+      ...validateGuestFieldsForDisplay(payload, {
+        requiredFields: [
+          "full_name",
+          "email",
+          "phone",
+          "adults",
+          "children",
+          "arrival_date",
+        ],
+      }),
+    };
+    if (!villaId) nextErrors.villa_id = "Choose a villa.";
+    setFieldErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      const firstField = Object.keys(nextErrors)[0];
+      document.getElementById(
+        firstField === "arrival_date" ? "manual-arrival-date" : firstField,
+      )?.focus();
+      return;
+    }
+
+    submitLockRef.current = true;
+    setSaving(true);
+    setError(null);
+
+    let result: Awaited<ReturnType<typeof createManualReservation>>;
+    try {
+      result = await createManualReservation(payload);
+    } catch {
+      submitLockRef.current = false;
+      setSaving(false);
+      setError("Unable to create this booking. Please try again.");
+      return;
+    }
 
     setSaving(false);
     if (result.error || !result.data) {
+      submitLockRef.current = false;
+      if (result.error?.fields) {
+        const displayErrors = presentGuestFieldErrors(result.error.fields);
+        setFieldErrors(displayErrors);
+        const firstField = Object.keys(displayErrors)[0];
+        document.getElementById(
+          firstField === "arrival_date" ? "manual-arrival-date" : firstField,
+        )?.focus();
+        return;
+      }
       setError(
         result.error?.message ??
           "Unable to create this booking. Please try again.",
@@ -104,6 +157,33 @@ export default function ManualBookingModal({
       return;
     }
     onCreated(result.data);
+  }
+
+  function validateOnBlur(field: GuestField, value: unknown) {
+    const message = validateGuestFieldsForDisplay(
+      { [field]: value },
+      { requiredFields: [field] },
+    )[field];
+    setFieldErrors((previous) => {
+      const next = { ...previous };
+      if (message) next[field] = message;
+      else delete next[field];
+      return next;
+    });
+  }
+
+  function clearFixedError(field: GuestField, value: unknown) {
+    if (!fieldErrors[field]) return;
+    const message = validateGuestFieldsForDisplay(
+      { [field]: value },
+      { requiredFields: [field] },
+    )[field];
+    setFieldErrors((previous) => {
+      const next = { ...previous };
+      if (message) next[field] = message;
+      else delete next[field];
+      return next;
+    });
   }
 
   if (!open) return null;
@@ -135,9 +215,20 @@ export default function ManualBookingModal({
               >
                 Add Manual Booking
               </h2>
-              <p className="mt-1 font-body text-[12px] text-[#757575]">
+              <p
+                id="manual-arrival-date"
+                tabIndex={fieldErrors.arrival_date ? -1 : undefined}
+                aria-invalid={fieldErrors.arrival_date ? true : undefined}
+                aria-describedby={fieldErrors.arrival_date ? "manual-arrival-date-error" : undefined}
+                className="mt-1 font-body text-[12px] text-[#757575]"
+              >
                 {dateLabel} · 2:00 PM (Fixed)
               </p>
+              {fieldErrors.arrival_date && (
+                <p id="manual-arrival-date-error" className="mt-1 font-body text-[11px] text-red-600">
+                  {fieldErrors.arrival_date}
+                </p>
+              )}
             </div>
             <button
               type="button"
@@ -150,7 +241,7 @@ export default function ManualBookingModal({
             </button>
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-4 px-6 py-5">
+          <form onSubmit={handleSubmit} noValidate className="space-y-4 px-6 py-5">
             {error && (
               <div
                 role="alert"
@@ -160,121 +251,149 @@ export default function ManualBookingModal({
               </div>
             )}
 
-            <div>
-              <label htmlFor="manual-booking-villa" className={labelClass}>
-                Villa
-              </label>
-              <select
-                id="manual-booking-villa"
-                value={villaId}
-                onChange={(event) => setVillaId(event.target.value)}
-                className={inputClass}
-                required
-              >
-                {villas.map((villa) => (
-                  <option key={villa.id} value={villa.slug}>
-                    {villa.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <ValidatedField
+              id="villa_id"
+              label="Villa"
+              error={fieldErrors.villa_id}
+              className={inputClass}
+              labelClassName={labelClass}
+            >
+              {(fieldProps) => (
+                <select
+                  {...fieldProps}
+                  value={villaId}
+                  onChange={(event) => {
+                    setVillaId(event.target.value);
+                    setFieldErrors((previous) => {
+                      const next = { ...previous };
+                      delete next.villa_id;
+                      return next;
+                    });
+                  }}
+                  required
+                >
+                  {villas.map((villa) => (
+                    <option key={villa.id} value={villa.slug}>
+                      {villa.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </ValidatedField>
 
             <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <label htmlFor="manual-booking-name" className={labelClass}>
-                  Guest name
-                </label>
-                <input
-                  id="manual-booking-name"
-                  value={fullName}
-                  onChange={(event) => setFullName(event.target.value)}
-                  className={inputClass}
-                  required
-                />
-              </div>
-              <div>
-                <label htmlFor="manual-booking-phone" className={labelClass}>
-                  Contact number
-                </label>
-                <input
-                  id="manual-booking-phone"
-                  type="tel"
-                  value={phone}
-                  onChange={(event) => setPhone(event.target.value)}
-                  className={inputClass}
-                  required
-                />
-              </div>
+              <ValidatedField
+                id="full_name"
+                label="Guest name"
+                error={fieldErrors.full_name}
+                className={inputClass}
+                labelClassName={labelClass}
+              >
+                {(fieldProps) => (
+                  <input
+                    {...fieldProps}
+                    autoComplete="name"
+                    value={fullName}
+                    onChange={(event) => {
+                      setFullName(event.target.value);
+                      clearFixedError("full_name", event.target.value);
+                    }}
+                    onBlur={() => validateOnBlur("full_name", fullName)}
+                    required
+                  />
+                )}
+              </ValidatedField>
+              <ValidatedField
+                id="phone"
+                label="Contact number"
+                error={fieldErrors.phone}
+                className={inputClass}
+                labelClassName={labelClass}
+              >
+                {(fieldProps) => (
+                  <input
+                    {...fieldProps}
+                    type="tel"
+                    inputMode="tel"
+                    autoComplete="tel"
+                    value={phone}
+                    onChange={(event) => {
+                      setPhone(event.target.value);
+                      clearFixedError("phone", event.target.value);
+                    }}
+                    onBlur={() => validateOnBlur("phone", phone)}
+                    required
+                  />
+                )}
+              </ValidatedField>
             </div>
 
-            <div>
-              <label htmlFor="manual-booking-email" className={labelClass}>
-                Guest email
-              </label>
-              <input
-                id="manual-booking-email"
-                type="email"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                className={inputClass}
-                required
-              />
-            </div>
+            <ValidatedField
+              id="email"
+              label="Guest email"
+              error={fieldErrors.email}
+              className={inputClass}
+              labelClassName={labelClass}
+            >
+              {(fieldProps) => (
+                <input
+                  {...fieldProps}
+                  type="email"
+                  inputMode="email"
+                  autoComplete="email"
+                  value={email}
+                  onChange={(event) => {
+                    setEmail(event.target.value);
+                    clearFixedError("email", event.target.value);
+                  }}
+                  onBlur={() => validateOnBlur("email", email)}
+                  required
+                />
+              )}
+            </ValidatedField>
 
             <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-              <div>
-                <label htmlFor="manual-booking-adults" className={labelClass}>
-                  Adults
-                </label>
-                <input
-                  id="manual-booking-adults"
-                  type="number"
-                  min="1"
-                  value={adults}
-                  onChange={(event) => setAdults(event.target.value)}
+              {([
+                { key: "adults", label: "Adults", value: adults, setter: setAdults, min: 1 },
+                { key: "children", label: "Children", value: children, setter: setChildren, min: 0 },
+                { key: "infants", label: "Infants", value: infants, setter: setInfants, min: 0 },
+                { key: "pets", label: "Pets", value: pets, setter: setPets, min: 0 },
+              ] as const).map((field) => (
+                <ValidatedField
+                  key={field.key}
+                  id={field.key}
+                  label={field.label}
+                  error={fieldErrors[field.key]}
                   className={inputClass}
-                  required
-                />
-              </div>
-              <div>
-                <label htmlFor="manual-booking-children" className={labelClass}>
-                  Children
-                </label>
-                <input
-                  id="manual-booking-children"
-                  type="number"
-                  min="0"
-                  value={children}
-                  onChange={(event) => setChildren(event.target.value)}
-                  className={inputClass}
-                />
-              </div>
-              <div>
-                <label htmlFor="manual-booking-infants" className={labelClass}>
-                  Infants
-                </label>
-                <input
-                  id="manual-booking-infants"
-                  type="number"
-                  min="0"
-                  value={infants}
-                  onChange={(event) => setInfants(event.target.value)}
-                  className={inputClass}
-                />
-              </div>
-              <div>
-                <label htmlFor="manual-booking-pets" className={labelClass}>
-                  Pets
-                </label>
-                <input
-                  id="manual-booking-pets"
-                  type="number"
-                  min="0"
-                  value={pets}
-                  onChange={(event) => setPets(event.target.value)}
-                  className={inputClass}
-                />
-              </div>
+                  labelClassName={labelClass}
+                >
+                  {(fieldProps) => (
+                    <input
+                      {...fieldProps}
+                      type="number"
+                      inputMode="numeric"
+                      min={field.min}
+                      max={field.key === "pets" ? 2 : undefined}
+                      value={field.value}
+                      onChange={(event) => {
+                        field.setter(event.target.value);
+                        clearFixedError(
+                          field.key,
+                          event.target.value === ""
+                            ? ""
+                            : Number(event.target.value),
+                        );
+                      }}
+                      onBlur={() =>
+                        validateOnBlur(
+                          field.key,
+                          field.value === "" ? "" : Number(field.value),
+                        )
+                      }
+                    />
+                  )}
+                </ValidatedField>
+              ))}
             </div>
 
             <label className="flex cursor-pointer items-center justify-between rounded-lg border border-[#ECECEC] px-3 py-3">
@@ -283,7 +402,7 @@ export default function ManualBookingModal({
                   Party booking
                 </span>
                 <span className="block font-body text-[11px] text-[#757575]">
-                  ₱5,000 party fee replaces additional guest fees.
+                  The party fee configured in Settings replaces additional guest fees.
                 </span>
               </span>
               <input
@@ -294,18 +413,29 @@ export default function ManualBookingModal({
               />
             </label>
 
-            <div>
-              <label htmlFor="manual-booking-notes" className={labelClass}>
-                Notes
-              </label>
-              <textarea
-                id="manual-booking-notes"
-                value={specialRequests}
-                onChange={(event) => setSpecialRequests(event.target.value)}
-                rows={3}
-                className="w-full resize-none rounded-md border border-[#ECECEC] px-3 py-2.5 font-body text-[13px] text-[#0A1F44] outline-none focus:border-[#0A1F44]"
-              />
-            </div>
+            <ValidatedField
+              id="special_requests"
+              label="Notes"
+              error={fieldErrors.special_requests}
+              className="w-full resize-none rounded-md border border-[#ECECEC] px-3 py-2.5 font-body text-[13px] text-[#0A1F44] outline-none focus:border-[#0A1F44]"
+              labelClassName={labelClass}
+            >
+              {(fieldProps) => (
+                <textarea
+                  {...fieldProps}
+                  value={specialRequests}
+                  maxLength={1000}
+                  onChange={(event) => {
+                    setSpecialRequests(event.target.value);
+                    clearFixedError("special_requests", event.target.value);
+                  }}
+                  onBlur={() =>
+                    validateOnBlur("special_requests", specialRequests)
+                  }
+                  rows={3}
+                />
+              )}
+            </ValidatedField>
 
             <div className="flex justify-end gap-2 border-t border-[#ECECEC] pt-4">
               <button
@@ -318,7 +448,7 @@ export default function ManualBookingModal({
               </button>
               <button
                 type="submit"
-                disabled={saving || !villaId}
+                disabled={saving}
                 className="rounded-lg bg-[#0A1F44] px-5 py-2.5 font-body text-[13px] font-medium text-white transition-colors hover:bg-[#142d5b] disabled:opacity-50"
               >
                 {saving ? "Saving…" : "Save Booking"}

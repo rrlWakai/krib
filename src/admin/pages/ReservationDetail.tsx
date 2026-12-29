@@ -185,6 +185,16 @@ export default function ReservationDetail() {
         <div className="flex flex-col gap-5 lg:col-span-3">
           <div className="border border-[#ECECEC] rounded-lg bg-white p-5">
             <h3 className="mb-4 font-display text-[17px] font-medium text-[#0A1F44]">Guest Information</h3>
+            {res.guest_contact_snapshot_source === 'legacy_profile_unverified' && (
+              <p className="mb-4 rounded-md bg-amber-50 px-3 py-2 font-body text-[11px] leading-relaxed text-amber-800">
+                Contact details reflect the guest profile at migration time and are not verified as the original reservation details.
+              </p>
+            )}
+            {res.guest_contact_snapshot_source === 'legacy_unavailable' && (
+              <p className="mb-4 rounded-md bg-amber-50 px-3 py-2 font-body text-[11px] leading-relaxed text-amber-800">
+                Original reservation contact details are unavailable. Any displayed fallback is the current guest profile.
+              </p>
+            )}
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="flex items-start gap-3">
                 <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#f0f2f7]">

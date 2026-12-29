@@ -184,14 +184,26 @@ export function ReservationOverviewCard({ reservation }: Props) {
           </div>
 
           {/* Guest name */}
-          {reservation.guestName && (
+          {(reservation.guestName ||
+            reservation.contactSnapshotSource === "legacy_profile_unverified" ||
+            reservation.contactSnapshotSource === "legacy_unavailable") && (
             <div className="mt-5 pt-4 border-t border-outline-variant/30">
               <p className="font-body text-[11px] font-semibold uppercase tracking-[0.1em] text-on-surface-variant/50 mb-1">
                 Guest Name
               </p>
               <p className="font-body text-sm text-on-surface font-medium">
-                {reservation.guestName}
+                {reservation.guestName || "Not available"}
               </p>
+              {reservation.contactSnapshotSource === "legacy_profile_unverified" && (
+                <p className="mt-1 font-body text-[11px] leading-relaxed text-amber-800">
+                  This reservation uses the guest profile saved at migration time; the original booking contact details could not be verified.
+                </p>
+              )}
+              {reservation.contactSnapshotSource === "legacy_unavailable" && (
+                <p className="mt-1 font-body text-[11px] leading-relaxed text-amber-800">
+                  Original contact details are unavailable for this older reservation. Please contact KRiB if you need help.
+                </p>
+              )}
             </div>
           )}
 

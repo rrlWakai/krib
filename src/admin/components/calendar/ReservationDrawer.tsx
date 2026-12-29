@@ -210,6 +210,16 @@ export default function ReservationDrawer({
             <h4 className="font-body text-[11px] uppercase tracking-[0.08em] text-[#757575]">
               Guest Information
             </h4>
+            {reservation.guest_contact_snapshot_source === 'legacy_profile_unverified' && (
+              <p className="rounded-md bg-amber-50 px-3 py-2 font-body text-[11px] leading-relaxed text-amber-800">
+                Contact details reflect the guest profile at migration time and are not verified as the original reservation details.
+              </p>
+            )}
+            {reservation.guest_contact_snapshot_source === 'legacy_unavailable' && (
+              <p className="rounded-md bg-amber-50 px-3 py-2 font-body text-[11px] leading-relaxed text-amber-800">
+                Original reservation contact details are unavailable. Any displayed fallback is the current guest profile.
+              </p>
+            )}
             <div className="space-y-2.5">
               <div className="flex items-center gap-3">
                 <Mail size={14} className="shrink-0 text-[#757575]" />

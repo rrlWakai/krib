@@ -17,6 +17,10 @@ interface LookupReservationResponse {
     created_at: string;
     approved_at: string | null;
     cancelled_at: string | null;
+    guest_contact_snapshot_source:
+      | "captured_at_booking"
+      | "legacy_profile_unverified"
+      | "legacy_unavailable";
     guest: {
       id: string;
       full_name: string;
@@ -35,7 +39,7 @@ interface LookupReservationResponse {
 export interface LookupResult {
   reservation: Reservation | null;
   reservations: Reservation[] | null;
-  error?: { code: string; message: string } | null;
+  error?: { code: string; message: string; fields?: Record<string, string> } | null;
 }
 
 function mapRawReservation(
@@ -46,6 +50,7 @@ function mapRawReservation(
     referenceCode: raw.reference_code,
     email: raw.guest.email,
     guestName: raw.guest.full_name,
+    contactSnapshotSource: raw.guest_contact_snapshot_source,
     villaId: raw.villa.slug,
     villaName: raw.villa.name,
     maxGuests: raw.villa.max_guests,
@@ -72,7 +77,10 @@ function mapRawReservation(
 async function invoke(
   functionName: string,
   body: Record<string, unknown>,
-): Promise<{ data: unknown; error: { code: string; message: string } | null }> {
+): Promise<{
+  data: unknown;
+  error: { code: string; message: string; fields?: Record<string, string> } | null;
+}> {
   const supabase = getSupabaseClient();
   const { data, error } = await supabase.functions.invoke(functionName, {
     body,
@@ -86,9 +94,18 @@ async function invoke(
       const body = (await error.context.json().catch(() => null)) as {
         code?: string;
         message?: string;
+        fields?: Record<string, string>;
       } | null;
       code = body?.code ?? code;
       message = body?.message ?? message;
+      return {
+        data: null,
+        error: {
+          code,
+          message,
+          ...(body?.fields ? { fields: body.fields } : {}),
+        },
+      };
     } else if (error instanceof FunctionsFetchError) {
       message = "Network error. Please check your connection and try again.";
     }

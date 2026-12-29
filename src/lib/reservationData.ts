@@ -10,6 +10,10 @@ export type ReservationStatus =
 export interface Reservation {
   id: string
   referenceCode?: string
+  contactSnapshotSource?:
+    | 'captured_at_booking'
+    | 'legacy_profile_unverified'
+    | 'legacy_unavailable'
   email: string
   guestName?: string
   villaId: string

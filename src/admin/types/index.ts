@@ -54,6 +54,10 @@ export interface Reservation {
   reference_code: string;
   villa_id: string;
   guest_id: string;
+  guest_contact_snapshot_source:
+    | 'captured_at_booking'
+    | 'legacy_profile_unverified'
+    | 'legacy_unavailable';
   guest_count: number;
   status: ReservationStatus;
   special_requests: string;

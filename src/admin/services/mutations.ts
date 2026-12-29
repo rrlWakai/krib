@@ -27,7 +27,58 @@ export async function updateSiteSettings(
     .single()
 
   if (error) {
-    return { data: null, error: { code: error.code ?? 'DB', message: error.message } }
+    const constraintFields: Record<string, { field: string; message: string }> = {
+      settings_business_name_valid: {
+        field: 'business_name',
+        message: 'Please enter a valid business name.',
+      },
+      settings_business_email_valid: {
+        field: 'email',
+        message: 'Please enter a valid email address.',
+      },
+      settings_business_phone_valid: {
+        field: 'phone',
+        message: 'Please enter a valid phone number.',
+      },
+      settings_party_fee_valid: {
+        field: 'party_fee',
+        message: 'Please enter a zero or positive party fee.',
+      },
+      settings_sms_sender_name_valid: {
+        field: 'sender_name',
+        message: 'Please enter a sender name of 1 to 11 characters.',
+      },
+      settings_sms_owner_mobile_valid: {
+        field: 'owner_mobile',
+        message: 'Please enter a valid phone number.',
+      },
+    }
+    let match = Object.entries(constraintFields).find(([constraint]) =>
+      error.message.includes(constraint),
+    )?.[1]
+    if (!match && error.message.includes('settings_business_urls_valid')) {
+      const urlField = (['facebook', 'instagram', 'website', 'map_url'] as const).find((field) => {
+        const value = payload.business?.[field]
+        if (!value) return false
+        try {
+          const url = new URL(value)
+          return url.protocol !== 'http:' && url.protocol !== 'https:'
+        } catch {
+          return true
+        }
+      })
+      if (urlField) {
+        match = { field: urlField, message: 'Please enter a valid web address.' }
+      }
+    }
+    return {
+      data: null,
+      error: {
+        code: match ? 'VALIDATION_ERROR' : 'SETTINGS_SAVE_FAILED',
+        message: match?.message ?? 'Settings could not be saved. Check the fields and try again.',
+        ...(match ? { fields: { [match.field]: match.message } } : {}),
+      },
+    }
   }
   invalidateAdminCache('site-settings')
   return { data: (data ?? null) as SiteSettings | null, error: null }

@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "lint": "tsc --noEmit",
+    "test:e2e": "playwright test",
     "types:generate": "supabase gen types typescript --linked > src/types/generated/database.ts",
     "types:check-stale": "npm run types:generate && git diff --exit-code src/types/generated/",
     "env:check": "node scripts/check-env.mjs"
@@ -27,6 +28,7 @@
     "zod": "^4.4.3"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@tailwindcss/vite": "^4.3.2",
     "@types/react": "^19.1.2",
     "@types/react-dom": "^19.1.2",

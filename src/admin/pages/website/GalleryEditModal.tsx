@@ -5,6 +5,7 @@ import { updateGalleryImage } from '../../services/website'
 import { resolveStorageUrl } from '../../../services/api/website'
 import type { AdminGalleryImage } from '../../types'
 import { PrimaryButton, GhostButton } from './fields'
+import { ValidatedField } from '../../../components/ui/ValidatedField'
 
 export function GalleryEditModal({
   image,
@@ -20,6 +21,7 @@ export function GalleryEditModal({
   const [visibility, setVisibility] = useState<boolean>(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
 
   useEffect(() => {
     if (image) {
@@ -27,6 +29,7 @@ export function GalleryEditModal({
       setCaption(image.caption ?? '')
       setVisibility(image.is_visible)
       setError(null)
+      setFieldErrors({})
       setSaving(false)
     }
   }, [image])
@@ -50,6 +53,14 @@ export function GalleryEditModal({
 
   async function handleSave() {
     if (!image) return
+    const errors: Record<string, string> = {}
+    if (altText.length > 500) errors.alt_text = 'Alt text must be 500 characters or fewer.'
+    if (caption.length > 500) errors.caption = 'Caption must be 500 characters or fewer.'
+    setFieldErrors(errors)
+    if (Object.keys(errors).length > 0) {
+      document.getElementById(Object.keys(errors)[0])?.focus()
+      return
+    }
     setSaving(true)
     setError(null)
     const { error } = await updateGalleryImage(image.id, {
@@ -59,8 +70,12 @@ export function GalleryEditModal({
     })
     setSaving(false)
     if (error) {
-      console.warn('Gallery image update failed:', error)
-      setError('This photo could not be updated. Please try again.')
+      if (error.fields) {
+        setFieldErrors(error.fields)
+        document.getElementById(Object.keys(error.fields)[0])?.focus()
+      } else {
+        setError(error.message)
+      }
       return
     }
     onSaved({ alt_text: altText, caption, is_visible: visibility })
@@ -130,30 +145,74 @@ export function GalleryEditModal({
               </p>
             </fieldset>
 
-            <label className="block">
-              <span className="mb-1.5 block font-body text-[12px] font-medium text-[#0A1F44]">
-                Alt Text
-              </span>
-              <input
-                value={altText}
-                onChange={(e) => setAltText(e.target.value)}
-                placeholder="Describe the photo for accessibility"
-                className="w-full rounded-lg border border-[#ECECEC] bg-white px-3.5 py-2.5 font-body text-[13px] text-[#0A1F44] outline-none transition-colors focus:border-[#0A1F44]"
-              />
-            </label>
+            <ValidatedField
+              id="alt_text"
+              label="Alt Text"
+              error={fieldErrors.alt_text}
+              className="w-full rounded-lg border border-[#ECECEC] bg-white px-3.5 py-2.5 font-body text-[13px] text-[#0A1F44] outline-none transition-colors focus:border-[#0A1F44]"
+              labelClassName="mb-1.5 block font-body text-[12px] font-medium text-[#0A1F44]"
+            >
+              {(control) => (
+                <input
+                  {...control}
+                  value={altText}
+                  maxLength={500}
+                  onBlur={() => setFieldErrors((previous) => ({
+                    ...previous,
+                    ...(altText.length > 500 ? { alt_text: 'Alt text must be 500 characters or fewer.' } : {}),
+                  }))}
+                  onChange={(event) => {
+                    const value = event.target.value
+                    setAltText(value)
+                    if (fieldErrors.alt_text) {
+                      setFieldErrors((previous) => {
+                        const next = { ...previous }
+                        if (value.length > 500) next.alt_text = 'Alt text must be 500 characters or fewer.'
+                        else delete next.alt_text
+                        return next
+                      })
+                    }
+                  }}
+                  placeholder="Describe the photo for accessibility"
+                  className={control.className}
+                />
+              )}
+            </ValidatedField>
 
-            <label className="block">
-              <span className="mb-1.5 block font-body text-[12px] font-medium text-[#0A1F44]">
-                Caption
-              </span>
-              <textarea
-                value={caption}
-                onChange={(e) => setCaption(e.target.value)}
-                rows={3}
-                placeholder="Optional caption shown near the photo"
-                className="w-full resize-y rounded-lg border border-[#ECECEC] bg-white px-3.5 py-2.5 font-body text-[13px] text-[#0A1F44] outline-none transition-colors focus:border-[#0A1F44]"
-              />
-            </label>
+            <ValidatedField
+              id="caption"
+              label="Caption"
+              error={fieldErrors.caption}
+              className="w-full rounded-lg border border-[#ECECEC] bg-white px-3.5 py-2.5 font-body text-[13px] text-[#0A1F44] outline-none transition-colors focus:border-[#0A1F44]"
+              labelClassName="mb-1.5 block font-body text-[12px] font-medium text-[#0A1F44]"
+            >
+              {(control) => (
+                <textarea
+                  {...control}
+                  value={caption}
+                  maxLength={500}
+                  onBlur={() => setFieldErrors((previous) => ({
+                    ...previous,
+                    ...(caption.length > 500 ? { caption: 'Caption must be 500 characters or fewer.' } : {}),
+                  }))}
+                  onChange={(event) => {
+                    const value = event.target.value
+                    setCaption(value)
+                    if (fieldErrors.caption) {
+                      setFieldErrors((previous) => {
+                        const next = { ...previous }
+                        if (value.length > 500) next.caption = 'Caption must be 500 characters or fewer.'
+                        else delete next.caption
+                        return next
+                      })
+                    }
+                  }}
+                  rows={3}
+                  placeholder="Optional caption shown near the photo"
+                  className={`${control.className} resize-y`}
+                />
+              )}
+            </ValidatedField>
 
             <fieldset>
               <legend className="mb-1.5 block font-body text-[12px] font-medium text-[#0A1F44]">

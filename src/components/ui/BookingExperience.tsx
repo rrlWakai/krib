@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, useId } from "react";
 import { motion, AnimatePresence, LayoutGroup } from "framer-motion";
 import {
   X,
@@ -11,7 +11,6 @@ import {
   Send,
   ArrowRight,
   Shield,
-  Sparkles,
 } from "lucide-react";
 import { GuestSelector } from "./GuestSelector";
 import type { GuestCount } from "./GuestSelector";
@@ -20,6 +19,12 @@ import { TermsModal } from "./TermsModal";
 import { cn } from "../../lib/cn";
 import { images } from "../../lib/images";
 import { createReservation } from "../../services/api/reservations";
+import type { GuestField } from "../../../supabase/functions/_shared/guestRules";
+import {
+  presentGuestFieldErrors,
+  validateGuestFieldsForDisplay,
+} from "../../lib/guestValidationMessages";
+import { ValidatedField } from "./ValidatedField";
 import {
   checkAvailability,
   fetchUpcomingAvailability,
@@ -127,6 +132,24 @@ function formatPrice(amount: number): string {
   return "₱" + amount.toLocaleString("en-PH");
 }
 
+function focusVisibleValidationField(field: string): void {
+  const target = Array.from(
+    document.querySelectorAll<HTMLElement>("[data-validation-field]"),
+  ).find(
+    (element) =>
+      element.dataset.validationField === field &&
+      element.getClientRects().length > 0,
+  );
+  target?.focus();
+}
+
+function focusVisibleElementById(id: string): void {
+  const target = Array.from(
+    document.querySelectorAll<HTMLElement>("[id]"),
+  ).find((element) => element.id === id && element.getClientRects().length > 0);
+  target?.focus();
+}
+
 function getVillaImage(villaId: string): string {
   if (villaId === "krib-2") return images.krib2Exterior;
   return images.krib1;
@@ -199,6 +222,7 @@ export function BookingExperience({
   );
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitError, setSubmitError] = useState("");
+  const submitLockRef = useRef(false);
   const [availabilityReservations, setAvailabilityReservations] = useState<
     AvailabilityReservation[]
   >([]);
@@ -232,6 +256,7 @@ export function BookingExperience({
       setTermsOpen(false);
       setErrors({});
       setSubmitError("");
+      submitLockRef.current = false;
     } else {
       previousFocusRef.current?.focus();
     }
@@ -296,18 +321,27 @@ export function BookingExperience({
   const isKrib1Villa = isKrib1(property.id);
   const hasFixedCheckinVilla = hasFixedCheckin(property.id);
   const isOverCapacity = isKrib1Villa && totalGuests > KRIB1_STANDARD_CAPACITY;
-  const isPartyValid = isParty && isKrib1Villa;
+  const partyFeeAvailable = typeof partyFeeAmount === "number" &&
+    Number.isFinite(partyFeeAmount) && partyFeeAmount >= 0;
+  const isPartyValid = isParty && partyFeeAvailable;
+  const partyFeeRate = partyFeeAvailable ? partyFeeAmount : 0;
   const fixedCheckinTime = hasFixedCheckinVilla
     ? (getFixedCheckinTime(property.id) ?? undefined)
     : undefined;
-  const { additionalGuestFee } = computeTotalAdditionalCharges(
+  const { additionalGuestFee, partyFee } = computeTotalAdditionalCharges(
     property.id,
     totalGuests,
     isPartyValid,
+    partyFeeRate,
   );
-  const partyFeeRate = partyFeeAmount ?? 5000;
-  const partyFee = isPartyValid ? partyFeeRate : 0;
   const total = basePrice + additionalGuestFee + partyFee;
+
+  useEffect(() => {
+    if (!partyFeeAvailable && isParty) {
+      setIsParty(false);
+      onPartyFeeToggle?.(false);
+    }
+  }, [isParty, onPartyFeeToggle, partyFeeAvailable]);
 
   // For KRiB 1 and KRiB 2: auto-set fixed arrival time when a date is selected
   const effectiveArrivalTime = hasFixedCheckinVilla
@@ -351,24 +385,118 @@ export function BookingExperience({
   const validateStep = (s: Step): boolean => {
     const errs: Record<string, string> = {};
     if (s === 1) {
-      if (!arrivalDate) errs.date = "Please select a date";
-      if (!hasFixedCheckinVilla && !arrivalTime)
-        errs.time = "Please select a time";
+      const selectedArrival = arrivalDate && effectiveArrivalTime
+        ? combineArrivalDatetime(arrivalDate, effectiveArrivalTime)
+        : "";
+      const arrivalError = validateGuestFieldsForDisplay(
+        { arrival_datetime: selectedArrival },
+        { requiredFields: ["arrival_datetime"] },
+      ).arrival_datetime;
+      if (arrivalError) errs.arrival_datetime = arrivalError;
     }
     if (s === 3) {
-      if (!fullName.trim()) errs.fullName = "Name is required";
-      if (!email.trim()) errs.email = "Email is required";
-      else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
-        errs.email = "Enter a valid email";
-      if (!phone.trim()) errs.phone = "Phone is required";
-      else if (!/^[\d\s+\-()]{7,20}$/.test(phone))
-        errs.phone = "Enter a valid phone number";
+      Object.assign(
+        errs,
+        validateGuestFieldsForDisplay(
+          {
+            full_name: fullName,
+            email,
+            phone,
+            special_requests: message,
+          },
+          { requiredFields: ["full_name", "email", "phone"] },
+        ),
+      );
       if (!consentAccepted)
-        errs.consent =
-          "Please review and agree to the Terms & Conditions and Privacy Policy before continuing.";
+        errs.consent = "Please accept the Terms and Conditions to continue.";
     }
     setErrors(errs);
+    if (Object.keys(errs).length > 0) {
+      const firstInvalid = Object.keys(errs)[0];
+      window.setTimeout(() => {
+        const targetId = firstInvalid === "arrival_datetime"
+          ? arrivalDate
+            ? `arrival-date-${arrivalDate}`
+            : "arrival-date-first"
+          : undefined;
+        if (targetId) focusVisibleElementById(targetId);
+        else focusVisibleValidationField(firstInvalid);
+      }, 0);
+    }
     return Object.keys(errs).length === 0;
+  };
+
+  const updateGuestFieldError = (field: GuestField, value: string) => {
+    const message = validateGuestFieldsForDisplay(
+      { [field]: value },
+      { requiredFields: [field] },
+    )[field];
+    setErrors((previous) => {
+      const next = { ...previous };
+      if (message) next[field] = message;
+      else delete next[field];
+      return next;
+    });
+  };
+
+  const updateArrivalSelection = (date: string | null, time: string | null) => {
+    if (!errors.arrival_datetime) return;
+    const selectedTime = hasFixedCheckinVilla
+      ? getFixedCheckinTime(property.id)
+      : time;
+    const value = date && selectedTime
+      ? combineArrivalDatetime(date, selectedTime)
+      : "";
+    const message = validateGuestFieldsForDisplay(
+      { arrival_datetime: value },
+      { requiredFields: ["arrival_datetime"] },
+    ).arrival_datetime;
+    setErrors((previous) => {
+      const next = { ...previous };
+      if (message) next.arrival_datetime = message;
+      else delete next.arrival_datetime;
+      return next;
+    });
+  };
+
+  const focusServerError = (fields: Record<string, string>) => {
+    const priorities: { field: string; step: Step }[] = [
+      { field: "arrival_datetime", step: 1 },
+      { field: "arrival_date", step: 1 },
+      { field: "adults", step: 2 },
+      { field: "children", step: 2 },
+      { field: "infants", step: 2 },
+      { field: "pets", step: 2 },
+      { field: "full_name", step: 3 },
+      { field: "email", step: 3 },
+      { field: "phone", step: 3 },
+      { field: "special_requests", step: 3 },
+      { field: "terms_accepted", step: 3 },
+      { field: "privacy_accepted", step: 3 },
+    ];
+    const first = priorities.find(({ field }) => fields[field]);
+    if (!first) return;
+    setDirection(-1);
+    setStep(first.step);
+    scrollContainerRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+    window.setTimeout(() => {
+      if (first.step === 2) {
+        const guestHeading = Array.from(
+          document.querySelectorAll<HTMLElement>("[data-guest-selector-focus]"),
+        ).find((element) => element.getClientRects().length > 0);
+        guestHeading?.focus();
+        return;
+      }
+      if (first.field === "arrival_datetime" || first.field === "arrival_date") {
+        focusVisibleElementById(
+          arrivalDate ? `arrival-date-${arrivalDate}` : "arrival-date-first",
+        );
+      } else if (first.field === "terms_accepted" || first.field === "privacy_accepted") {
+        focusVisibleValidationField("consent");
+      } else {
+        focusVisibleValidationField(first.field);
+      }
+    }, 350);
   };
 
   const handleNext = () => {
@@ -376,7 +504,9 @@ export function BookingExperience({
   };
 
   const handleSubmit = async () => {
+    if (submitLockRef.current) return;
     if (!validateStep(3)) return;
+    submitLockRef.current = true;
     setSubmitError("");
     setSubmitState("submitting");
 
@@ -393,14 +523,16 @@ export function BookingExperience({
         checkoutDatetime,
       );
       if (!available) {
+        submitLockRef.current = false;
         setSubmitState("idle");
-        setSubmitError(
-          "This date is no longer available. Another reservation has already been made for this schedule. Please select another date.",
-        );
+        const message = "This date is no longer available. Please choose another date.";
+        setErrors((previous) => ({ ...previous, arrival_datetime: message }));
+        focusServerError({ arrival_datetime: message });
         await refreshAvailability();
         return;
       }
     } catch {
+      submitLockRef.current = false;
       setSubmitState("idle");
       setSubmitError(
         "Unable to verify availability. Please check your connection and try again.",
@@ -408,27 +540,45 @@ export function BookingExperience({
       return;
     }
 
-    const { data, error } = await createReservation({
-      villa_id: property.id,
-      arrival_datetime: arrivalDatetime,
-      full_name: fullName,
-      email,
-      phone,
-      special_requests: message,
-      adults: guests.adults,
-      children: guests.children,
-      infants: guests.infants,
-      pets: guests.pets,
-      is_party: isPartyValid,
-      terms_accepted: consentAccepted,
-      privacy_accepted: consentAccepted,
-    });
+    let response: Awaited<ReturnType<typeof createReservation>>;
+    try {
+      response = await createReservation({
+        villa_id: property.id,
+        arrival_datetime: arrivalDatetime,
+        full_name: fullName,
+        email,
+        phone,
+        special_requests: message,
+        adults: guests.adults,
+        children: guests.children,
+        infants: guests.infants,
+        pets: guests.pets,
+        is_party: isPartyValid,
+        terms_accepted: consentAccepted,
+        privacy_accepted: consentAccepted,
+      });
+    } catch {
+      submitLockRef.current = false;
+      setSubmitState("idle");
+      setSubmitError("Unable to submit your reservation. Please try again.");
+      return;
+    }
+    const { data, error } = response;
 
     if (error || !data) {
+      submitLockRef.current = false;
       setSubmitState("idle");
+      if (error?.fields && Object.keys(error.fields).length > 0) {
+        const displayFields = presentGuestFieldErrors(error.fields);
+        setErrors(displayFields);
+        setSubmitError("");
+        focusServerError(displayFields);
+        if (error.code === "DATE_UNAVAILABLE") await refreshAvailability();
+        return;
+      }
       if (error?.code === "DATE_UNAVAILABLE") {
         setSubmitError(
-          "This date is no longer available. Another reservation has already been made for this schedule. Please select another date.",
+          "This date is no longer available. Please choose another date.",
         );
         await refreshAvailability();
       } else {
@@ -454,6 +604,7 @@ export function BookingExperience({
       id: newId,
       email: r.guest.email,
       guestName: r.guest.full_name,
+      contactSnapshotSource: r.guest_contact_snapshot_source,
       villaId: r.villa.slug,
       villaName: r.villa.name,
       maxGuests: property.maxGuests,
@@ -588,14 +739,16 @@ export function BookingExperience({
         {onPartyFeeToggle && hasFixedCheckinVilla && (
           <button
             type="button"
+            disabled={!partyFeeAvailable}
             onClick={() => {
               const next = !isParty;
               setIsParty(next);
-              onPartyFeeToggle(next);
+              onPartyFeeToggle?.(next);
             }}
             className={cn(
               "flex w-full items-center justify-between gap-4 py-3 transition-colors duration-200 cursor-pointer",
               "hover:text-primary",
+              "disabled:cursor-not-allowed disabled:opacity-60",
               "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 focus-visible:ring-offset-2",
             )}
             role="switch"
@@ -639,11 +792,11 @@ export function BookingExperience({
                 isParty ? "text-primary" : "text-on-surface-variant/60",
               )}
             >
-              {isParty ? (
-                formatPrice(partyFeeRate)
-              ) : (
-                <span className="text-on-surface-variant/40">₱5,000</span>
-              )}
+              {!partyFeeAvailable
+                ? "Unavailable"
+                : isParty
+                  ? formatPrice(partyFeeRate)
+                  : <span className="text-on-surface-variant/40">{formatPrice(partyFeeRate)}</span>}
             </motion.span>
           </button>
         )}
@@ -651,13 +804,19 @@ export function BookingExperience({
         {!hasFixedCheckinVilla && onPartyFeeToggle && (
           <button
             type="button"
-            onClick={() => onPartyFeeToggle(!partyFeeActive!)}
+            disabled={!partyFeeAvailable}
+            onClick={() => {
+              const next = !partyFeeActive!;
+              setIsParty(next);
+              onPartyFeeToggle(next);
+            }}
             className={cn(
               "flex w-full items-center justify-between gap-4 py-3 rounded-lg border transition-colors duration-200 cursor-pointer",
               partyFeeActive
                 ? "bg-primary/5 border-primary/20"
                 : "bg-surface-container-low border-outline-variant/30 hover:bg-surface-container hover:border-primary/20",
               "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 focus-visible:ring-offset-2",
+              "disabled:cursor-not-allowed disabled:opacity-60",
             )}
             role="switch"
             aria-checked={!!partyFeeActive}
@@ -702,13 +861,19 @@ export function BookingExperience({
                 partyFeeActive ? "text-primary" : "text-on-surface-variant/60",
               )}
             >
-              {partyFeeActive ? (
-                formatPrice(partyFeeRate)
-              ) : (
-                <span className="text-on-surface-variant/40">₱5,000</span>
-              )}
+              {!partyFeeAvailable
+                ? "Unavailable"
+                : partyFeeActive
+                  ? formatPrice(partyFeeRate)
+                  : <span className="text-on-surface-variant/40">{formatPrice(partyFeeRate)}</span>}
             </motion.span>
           </button>
+        )}
+
+        {onPartyFeeToggle && !partyFeeAvailable && (
+          <p role="status" className="font-body text-[11px] text-error mt-2">
+            Party booking is unavailable because its fee is not configured.
+          </p>
         )}
 
         {isOverCapacity && (
@@ -798,10 +963,16 @@ export function BookingExperience({
             <StepDate
               arrivalDate={arrivalDate}
               arrivalTime={arrivalTime}
-              onArrivalDateChange={setArrivalDate}
-              onArrivalTimeChange={setArrivalTime}
-              dateError={errors.date}
-              timeError={errors.time}
+              onArrivalDateChange={(date) => {
+                setArrivalDate(date);
+                updateArrivalSelection(date, arrivalTime);
+              }}
+              onArrivalTimeChange={(time) => {
+                setArrivalTime(time);
+                updateArrivalSelection(arrivalDate, time);
+              }}
+              dateError={errors.arrival_datetime}
+              timeError={undefined}
               fixedTime={fixedCheckinTime}
               fixedTimeLabel={fixedCheckinTime ? "2:00 PM (Fixed)" : undefined}
               unavailableDates={unavailableDates}
@@ -817,6 +988,8 @@ export function BookingExperience({
               guests={guests}
               onChange={setGuests}
               isKrib1={isKrib1Villa}
+              additionalGuestFee={additionalGuestFee}
+              errors={errors}
             />
           )}
           {step === 3 && (
@@ -829,6 +1002,10 @@ export function BookingExperience({
               onPhoneChange={setPhone}
               message={message}
               onMessageChange={setMessage}
+              onFieldBlur={updateGuestFieldError}
+              onFieldChange={(field, value) => {
+                if (errors[field]) updateGuestFieldError(field, value);
+              }}
               consentAccepted={consentAccepted}
               onConsentChange={handleConsentChange}
               onOpenTerms={() => openReview("terms")}
@@ -855,7 +1032,7 @@ export function BookingExperience({
               isKrib1={isKrib1Villa}
               isParty={isParty}
               additionalGuestFee={additionalGuestFee}
-              partyFeeAmount={partyFeeRate}
+              partyFeeAmount={partyFeeAvailable ? partyFeeRate : undefined}
               total={total}
               submitError={submitError}
               submitErrorRef={submitErrorRef}
@@ -1339,16 +1516,17 @@ function StepGuests({
   guests,
   onChange,
   isKrib1,
+  additionalGuestFee,
+  errors,
 }: {
   maxGuests: number;
   villaName: string;
   guests: GuestCount;
   onChange: (g: GuestCount) => void;
   isKrib1?: boolean;
+  additionalGuestFee: number;
+  errors: Record<string, string>;
 }) {
-  const totalGuests = guests.adults + guests.children;
-  const isOver = isKrib1 && totalGuests > maxGuests;
-
   return (
     <div>
       <GuestSelector
@@ -1356,67 +1534,16 @@ function StepGuests({
         villaName={villaName}
         value={guests}
         onChange={onChange}
+        isKrib1={isKrib1}
+        additionalGuestFee={additionalGuestFee}
+        idPrefix="booking-guests"
+        errors={{
+          adults: errors.adults,
+          children: errors.children,
+          infants: errors.infants,
+          pets: errors.pets,
+        }}
       />
-
-      {guests.pets > 2 && (
-        <motion.div
-          initial={{ opacity: 0, height: 0 }}
-          animate={{ opacity: 1, height: "auto" }}
-          className="mt-4 overflow-hidden"
-        >
-          <p className="font-body text-sm text-primary leading-relaxed">
-            For more than 2 pets, our staff will be notified so we can prepare
-            accordingly.
-          </p>
-        </motion.div>
-      )}
-
-      <div className="mt-8 p-4 rounded-xl bg-surface-container-low border border-outline-variant/20">
-        <div className="flex items-start gap-3">
-          <Sparkles size={15} className="text-secondary shrink-0 mt-0.5" />
-          <div>
-            {isKrib1 ? (
-              <>
-                <p className="font-body text-[13px] text-on-surface font-medium">
-                  Standard capacity: {maxGuests} guests
-                </p>
-                <p className="font-body text-xs text-on-surface-variant/60 mt-0.5">
-                  Additional guests can be requested at ₱200/person above{" "}
-                  {maxGuests}. Requests above {maxGuests} guests require admin
-                  approval.
-                </p>
-              </>
-            ) : (
-              <>
-                <p className="font-body text-[13px] text-on-surface font-medium">
-                  Maximum {maxGuests} guests allowed
-                </p>
-                <p className="font-body text-xs text-on-surface-variant/60 mt-0.5">
-                  Adults and children count toward the guest limit. Infants and
-                  pets do not.
-                </p>
-              </>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {isOver && (
-        <div className="mt-4 p-4 rounded-xl bg-amber-50 border border-amber-200/60">
-          <div className="flex items-start gap-3">
-            <Sparkles size={15} className="text-amber-600 shrink-0 mt-0.5" />
-            <div>
-              <p className="font-body text-[13px] text-amber-800 font-medium">
-                More than {maxGuests} guests requires approval
-              </p>
-              <p className="font-body text-xs text-amber-700/80 mt-0.5">
-                Additional guests are ₱200 per person. Our team will review your
-                request before confirmation.
-              </p>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
@@ -1445,10 +1572,16 @@ function ConsentCheckbox({
   privacyLinkRef: React.RefObject<HTMLButtonElement | null>;
   error?: string;
 }) {
+  const instanceId = useId();
+  const checkboxId = `consent-${instanceId}`;
+  const errorId = `consent-error-${instanceId}`;
+
   return (
     <div ref={rowRef}>
       <label className="flex items-start gap-3 cursor-pointer select-none group">
         <input
+          id={checkboxId}
+          data-validation-field="consent"
           type="checkbox"
           checked={checked}
           onClick={(e) => {
@@ -1458,7 +1591,7 @@ function ConsentCheckbox({
             }
           }}
           onChange={(e) => onChange(e.target.checked)}
-          aria-describedby={error ? "consent-error" : undefined}
+          aria-describedby={error ? errorId : undefined}
           aria-invalid={error ? true : undefined}
           className="peer sr-only"
         />
@@ -1525,7 +1658,7 @@ function ConsentCheckbox({
       </label>
       {error && (
         <p
-          id="consent-error"
+          id={errorId}
           className="font-body text-[11px] text-error mt-1.5 ml-7"
         >
           {error}
@@ -1544,6 +1677,8 @@ function StepDetails({
   onPhoneChange,
   message,
   onMessageChange,
+  onFieldBlur,
+  onFieldChange,
   consentAccepted,
   onConsentChange,
   onOpenTerms,
@@ -1562,6 +1697,8 @@ function StepDetails({
   onPhoneChange: (v: string) => void;
   message: string;
   onMessageChange: (v: string) => void;
+  onFieldBlur: (field: GuestField, value: string) => void;
+  onFieldChange: (field: GuestField, value: string) => void;
   consentAccepted: boolean;
   onConsentChange: (v: boolean) => void;
   onOpenTerms: () => void;
@@ -1573,87 +1710,117 @@ function StepDetails({
   errors: Record<string, string>;
 }) {
   const nameRef = useRef<HTMLInputElement>(null);
+  const instanceId = useId();
+  const fieldId = (field: string) => `${instanceId}-${field}`;
 
   useEffect(() => {
-    setTimeout(() => nameRef.current?.focus(), 350);
+    const timer = window.setTimeout(() => {
+      if (nameRef.current?.getClientRects().length) nameRef.current.focus();
+    }, 350);
+    return () => window.clearTimeout(timer);
   }, []);
 
   return (
     <div className="space-y-5">
-      <div>
-        <label className="font-body text-[11px] text-on-surface-variant/60 uppercase tracking-[0.12em] font-semibold block mb-1.5">
-          Full Name <span className="text-error">*</span>
-        </label>
-        <input
-          ref={nameRef}
-          type="text"
-          value={fullName}
-          onChange={(e) => onFullNameChange(e.target.value)}
-          placeholder="Enter your full name"
-          className="w-full px-4 py-3.5 rounded-lg bg-surface-container-low border border-outline-variant/60 font-body text-sm text-on-surface placeholder:text-on-surface-variant/30 focus:outline-none focus:border-primary transition-colors duration-200"
-        />
-        {errors.fullName && (
-          <p className="font-body text-[11px] text-error mt-1">
-            {errors.fullName}
-          </p>
+      <ValidatedField
+        id={fieldId("full_name")}
+        field="full_name"
+        label="Full Name *"
+        error={errors.full_name}
+        className="w-full px-4 py-3.5 rounded-lg bg-surface-container-low border border-outline-variant/60 font-body text-sm text-on-surface placeholder:text-on-surface-variant/30 focus:outline-none focus:border-primary transition-colors duration-200"
+      >
+        {(fieldProps) => (
+          <input
+            {...fieldProps}
+            ref={nameRef}
+            type="text"
+            autoComplete="name"
+            value={fullName}
+            onChange={(e) => {
+              onFullNameChange(e.target.value);
+              onFieldChange("full_name", e.target.value);
+            }}
+            onBlur={() => onFieldBlur("full_name", fullName)}
+            placeholder="Enter your full name"
+          />
         )}
-      </div>
+      </ValidatedField>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <div>
-          <label className="font-body text-[11px] text-on-surface-variant/60 uppercase tracking-[0.12em] font-semibold block mb-1.5">
-            Email Address <span className="text-error">*</span>
-          </label>
-          <input
-            type="email"
-            value={email}
-            onChange={(e) => onEmailChange(e.target.value)}
-            placeholder="you@email.com"
-            className="w-full px-4 py-3.5 rounded-lg bg-surface-container-low border border-outline-variant/60 font-body text-sm text-on-surface placeholder:text-on-surface-variant/30 focus:outline-none focus:border-primary transition-colors duration-200"
-          />
-          {errors.email && (
-            <p className="font-body text-[11px] text-error mt-1">
-              {errors.email}
-            </p>
+        <ValidatedField
+          id={fieldId("email")}
+          field="email"
+          label="Email Address *"
+          error={errors.email}
+          className="w-full px-4 py-3.5 rounded-lg bg-surface-container-low border border-outline-variant/60 font-body text-sm text-on-surface placeholder:text-on-surface-variant/30 focus:outline-none focus:border-primary transition-colors duration-200"
+        >
+          {(fieldProps) => (
+            <input
+              {...fieldProps}
+              type="email"
+              inputMode="email"
+              autoComplete="email"
+              value={email}
+              onChange={(e) => {
+                onEmailChange(e.target.value);
+                onFieldChange("email", e.target.value);
+              }}
+              onBlur={() => onFieldBlur("email", email)}
+              placeholder="you@email.com"
+            />
           )}
-        </div>
-        <div>
-          <label className="font-body text-[11px] text-on-surface-variant/60 uppercase tracking-[0.12em] font-semibold block mb-1.5">
-            Phone Number <span className="text-error">*</span>
-          </label>
-          <input
-            type="tel"
-            value={phone}
-            onChange={(e) => onPhoneChange(e.target.value)}
-            placeholder="+63 9XX XXX XXXX"
-            className="w-full px-4 py-3.5 rounded-lg bg-surface-container-low border border-outline-variant/60 font-body text-sm text-on-surface placeholder:text-on-surface-variant/30 focus:outline-none focus:border-primary transition-colors duration-200"
-          />
-          {errors.phone && (
-            <p className="font-body text-[11px] text-error mt-1">
-              {errors.phone}
-            </p>
+        </ValidatedField>
+        <ValidatedField
+          id={fieldId("phone")}
+          field="phone"
+          label="Phone Number *"
+          error={errors.phone}
+          className="w-full px-4 py-3.5 rounded-lg bg-surface-container-low border border-outline-variant/60 font-body text-sm text-on-surface placeholder:text-on-surface-variant/30 focus:outline-none focus:border-primary transition-colors duration-200"
+        >
+          {(fieldProps) => (
+            <input
+              {...fieldProps}
+              type="tel"
+              inputMode="tel"
+              autoComplete="tel"
+              value={phone}
+              onChange={(e) => {
+                onPhoneChange(e.target.value);
+                onFieldChange("phone", e.target.value);
+              }}
+              onBlur={() => onFieldBlur("phone", phone)}
+              placeholder="+63 9XX XXX XXXX"
+            />
           )}
-        </div>
+        </ValidatedField>
       </div>
 
       <div>
-        <label className="font-body text-[11px] text-on-surface-variant/60 uppercase tracking-[0.12em] font-semibold block mb-1.5">
-          Special Requests{" "}
-          <span className="text-on-surface-variant/30 normal-case font-normal">
-            (Optional)
-          </span>
-        </label>
         <p className="font-body text-sm text-on-surface-variant mt-1 mb-2">
           Let us know if you have any special requests. We&apos;ll do our best
           to accommodate, but availability isn&apos;t guaranteed.
         </p>
-        <textarea
-          value={message}
-          onChange={(e) => onMessageChange(e.target.value)}
-          placeholder="Special requests, celebrations, dietary needs..."
-          rows={3}
+        <ValidatedField
+          id={fieldId("special_requests")}
+          field="special_requests"
+          label="Special Requests (Optional)"
+          error={errors.special_requests}
           className="w-full px-4 py-3.5 rounded-lg bg-surface-container-low border border-outline-variant/60 font-body text-sm text-on-surface placeholder:text-on-surface-variant/30 focus:outline-none focus:border-primary transition-colors duration-200 resize-none"
-        />
+        >
+          {(fieldProps) => (
+            <textarea
+              {...fieldProps}
+              value={message}
+              onChange={(e) => {
+                onMessageChange(e.target.value);
+                onFieldChange("special_requests", e.target.value);
+              }}
+              onBlur={() => onFieldBlur("special_requests", message)}
+              placeholder="Special requests, celebrations, dietary needs..."
+              rows={3}
+            />
+          )}
+        </ValidatedField>
       </div>
 
       <div className="pt-1 border-t border-outline-variant/30">
@@ -1721,6 +1888,7 @@ function StepReview({
   submitErrorRef: React.RefObject<HTMLDivElement | null>;
 }) {
   const isOver = isKrib1 && totalGuests > KRIB1_STANDARD_CAPACITY;
+  const partyFeeRate = partyFeeAmount;
 
   return (
     <div>
@@ -1743,7 +1911,9 @@ function StepReview({
           <p className="font-body text-xs text-amber-700/80 mt-1">
             Additional guests: {totalGuests - KRIB1_STANDARD_CAPACITY} × ₱200 =
             ₱{additionalGuestFee?.toLocaleString("en-PH")}
-            {isParty ? ` + ₱5,000 party fee` : ""}
+            {isParty
+              ? ` + ${partyFeeRate === undefined ? "Unavailable" : formatPrice(partyFeeRate)} party fee`
+              : ""}
           </p>
         </div>
       )}
@@ -1776,7 +1946,7 @@ function StepReview({
           <ReviewRow label="Infants" value={`${guests.infants}`} />
         )}
         {guests.pets > 0 && <ReviewRow label="Pets" value={`${guests.pets}`} />}
-        {isParty && isKrib1 && (
+        {isParty && (
           <ReviewRow label="Event" value="Party / Event" />
         )}
       </div>
@@ -1808,10 +1978,10 @@ function StepReview({
           />
         )}
 
-        {isParty && isKrib1 && (
+        {isParty && (
           <ReviewRow
             label="Party / Event Fee"
-            value={formatPrice(partyFeeAmount ?? 5000)}
+            value={partyFeeRate === undefined ? "Unavailable" : formatPrice(partyFeeRate)}
           />
         )}
 

@@ -177,11 +177,14 @@ export function ArrivalDateTimePicker({
             return (
               <button
                 key={dateStr}
+                id={dateStr === arrivalDate ? `arrival-date-${dateStr}` : dateStr === todayStr ? "arrival-date-first" : undefined}
                 type="button"
                 disabled={disabled}
                 onClick={() => onArrivalDateChange(dateStr)}
                 aria-pressed={selected}
                 aria-disabled={disabled}
+                aria-invalid={dateError ? true : undefined}
+                aria-describedby={dateError ? "arrival-date-error" : undefined}
                 className={cn(
                   "flex items-center justify-center h-9 rounded-lg font-body text-sm transition-all duration-150",
                   disabled
@@ -202,7 +205,7 @@ export function ArrivalDateTimePicker({
         </div>
 
         {dateError && (
-          <p className="font-body text-[12px] text-error mt-3">{dateError}</p>
+          <p id="arrival-date-error" className="font-body text-[12px] text-error mt-3">{dateError}</p>
         )}
         {availabilityLoading && (
           <p className="font-body text-[12px] text-on-surface-variant mt-3">
@@ -256,6 +259,7 @@ export function ArrivalDateTimePicker({
                 return (
                   <button
                     key={slot}
+                    id={slot === arrivalTime ? `arrival-time-${slot}` : undefined}
                     type="button"
                     onClick={() => onArrivalTimeChange(slot)}
                     disabled={
