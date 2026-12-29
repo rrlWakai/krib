@@ -5,7 +5,9 @@ import type { Reservation, Villa } from "../../types";
 import { formatManilaDateKey } from "../../services/calendarTime";
 import type { GuestField } from "../../../../supabase/functions/_shared/guestRules";
 import {
+  guestValidationMessage,
   presentGuestFieldErrors,
+  presentServerErrorMessage,
   validateGuestFieldsForDisplay,
 } from "../../../lib/guestValidationMessages";
 import { ValidatedField } from "../../../components/ui/ValidatedField";
@@ -114,7 +116,7 @@ export default function ManualBookingModal({
         ],
       }),
     };
-    if (!villaId) nextErrors.villa_id = "Choose a villa.";
+    if (!villaId) nextErrors.villa_id = guestValidationMessage("villa_id");
     setFieldErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) {
       const firstField = Object.keys(nextErrors)[0];
@@ -134,7 +136,7 @@ export default function ManualBookingModal({
     } catch {
       submitLockRef.current = false;
       setSaving(false);
-      setError("Unable to create this booking. Please try again.");
+      setError("We couldn't create the booking. Please try again.");
       return;
     }
 
@@ -151,8 +153,10 @@ export default function ManualBookingModal({
         return;
       }
       setError(
-        result.error?.message ??
-          "Unable to create this booking. Please try again.",
+        presentServerErrorMessage(
+          result.error?.code,
+          "We couldn't create the booking. Please try again.",
+        ),
       );
       return;
     }

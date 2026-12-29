@@ -4,6 +4,7 @@ import {
 } from "@supabase/supabase-js";
 import { getSupabaseClient } from "../../lib/supabase/client";
 import type { Reservation, ReservationStatus } from "../../lib/reservationData";
+import { presentServerErrorMessage } from "../../lib/guestValidationMessages";
 
 interface LookupReservationResponse {
   reservation: {
@@ -88,7 +89,7 @@ async function invoke(
 
   if (error) {
     let code = "UNKNOWN";
-    let message = "Unable to complete the request. Please try again.";
+    let message = "We couldn't complete the request. Please try again.";
 
     if (error instanceof FunctionsHttpError) {
       const body = (await error.context.json().catch(() => null)) as {
@@ -97,7 +98,7 @@ async function invoke(
         fields?: Record<string, string>;
       } | null;
       code = body?.code ?? code;
-      message = body?.message ?? message;
+      message = presentServerErrorMessage(code, message);
       return {
         data: null,
         error: {
@@ -107,7 +108,7 @@ async function invoke(
         },
       };
     } else if (error instanceof FunctionsFetchError) {
-      message = "Network error. Please check your connection and try again.";
+      message = "Please check your connection and try again.";
     }
 
     return { data: null, error: { code, message } };

@@ -64,17 +64,12 @@ export function LookupForm({ onFound, onError, onSearching, searching }: LookupF
         email: email.trim().toLowerCase(),
       })
       if (serverErrors && Object.keys(serverErrors).length > 0) {
-        const displayErrors = {
-          ...presentGuestFieldErrors(serverErrors),
-          ...(serverErrors.reference_code
-            ? { reference_code: "Please enter a valid reservation code." }
-            : {}),
-        }
+        const displayErrors = presentGuestFieldErrors(serverErrors)
         setFieldErrors(displayErrors)
         document.getElementById(Object.keys(displayErrors)[0])?.focus()
       }
     } catch {
-      onError("Unable to look up this reservation. Please try again.")
+      onError("We couldn't look up the reservation. Please try again.")
       onSearching(false)
     } finally {
       submitLockRef.current = false;

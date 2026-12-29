@@ -3,6 +3,7 @@ import {
   FunctionsHttpError,
 } from "@supabase/supabase-js";
 import { getSupabaseClient } from "../../lib/supabase/client";
+import { presentServerErrorMessage } from "../../lib/guestValidationMessages";
 
 export interface CreateReservationPayload {
   villa_id: string;
@@ -72,7 +73,7 @@ export async function createReservation(
 
   if (error) {
     let code = "UNKNOWN";
-    let message = "Unable to submit your reservation. Please try again.";
+    let message = "We couldn't submit your reservation. Please try again.";
 
     if (error instanceof FunctionsHttpError) {
       const body = (await error.context.json().catch(() => null)) as {
@@ -81,13 +82,13 @@ export async function createReservation(
         fields?: Record<string, string>;
       } | null;
       code = body?.code ?? code;
-      message = body?.message ?? message;
+      message = presentServerErrorMessage(code, message);
       return {
         data: null,
         error: { code, message, ...(body?.fields ? { fields: body.fields } : {}) },
       };
     } else if (error instanceof FunctionsFetchError) {
-      message = "Network error. Please check your connection and try again.";
+      message = "Please check your connection and try again.";
     }
 
     return { data: null, error: { code, message } };

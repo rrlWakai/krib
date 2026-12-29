@@ -1,5 +1,6 @@
 import { FunctionsFetchError, FunctionsHttpError } from '@supabase/supabase-js'
 import { getSupabaseClient } from '../../lib/supabase/client'
+import { presentServerErrorMessage } from '../../lib/guestValidationMessages'
 
 export interface AdminFunctionError {
   code: string
@@ -28,7 +29,7 @@ export async function invokeAdminFunction<T>(
         data: null,
         error: {
           code: payload?.code ?? 'REQUEST_FAILED',
-          message: payload?.message ?? 'Request failed',
+          message: presentServerErrorMessage(payload?.code, 'Request failed. Please try again.'),
           ...(payload?.fields ? { fields: payload.fields } : {}),
         },
       }
@@ -41,7 +42,7 @@ export async function invokeAdminFunction<T>(
     }
     return {
       data: null,
-      error: { code: 'UNKNOWN', message: error.message || 'Request failed' },
+      error: { code: 'UNKNOWN', message: 'Request failed. Please try again.' },
     }
   }
 

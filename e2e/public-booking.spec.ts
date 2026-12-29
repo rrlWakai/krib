@@ -1,6 +1,11 @@
 import { expect, test } from "@playwright/test";
 import { computeTotalAdditionalCharges } from "../src/lib/bookingTime";
 import { getConfiguredPartyFee } from "../src/lib/partyFee";
+import {
+  guestValidationMessage,
+  presentGuestFieldErrors,
+  presentServerErrorMessage,
+} from "../src/lib/guestValidationMessages";
 
 test.beforeEach(async ({ page }) => {
   await page.route("http://127.0.0.1:54321/**", async (route) => {
@@ -39,7 +44,7 @@ for (const width of [390, 1440]) {
       .filter({ visible: true }).first();
     await continueButton.click();
     await expect(
-      page.getByText("Choose a valid arrival date and time in the future.")
+      page.getByText("Please select a valid future arrival date.")
         .filter({ visible: true }),
     ).toBeVisible();
     await expect(
@@ -69,9 +74,14 @@ for (const width of [390, 1440]) {
     await expect(fullName).toHaveAttribute("aria-describedby", /-error$/);
     await expect(
       page.getByText(
-        "Enter a name with 2 to 100 letters, spaces, periods, apostrophes, or hyphens.",
+        "Enter a valid full name.",
       ).filter({ visible: true }),
     ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "A few details about you" }),
+    ).toBeVisible();
+    await continueButton.click();
+    await expect(fullName).toBeFocused();
     await expect(
       page.getByRole("heading", { name: "A few details about you" }),
     ).toBeVisible();
@@ -79,7 +89,7 @@ for (const width of [390, 1440]) {
     await fullName.fill("Ada Lovelace");
     await expect(
       page.getByText(
-        "Enter a name with 2 to 100 letters, spaces, periods, apostrophes, or hyphens.",
+        "Enter a valid full name.",
       ).filter({ visible: true }),
     ).toHaveCount(0);
 
@@ -88,12 +98,12 @@ for (const width of [390, 1440]) {
     await email.fill("not-an-email");
     await email.blur();
     await expect(
-      page.getByText("Enter a valid email address of 254 characters or fewer.")
+      page.getByText("Enter a valid email address.")
         .filter({ visible: true }),
     ).toBeVisible();
     await email.fill("ada@example.com");
     await expect(
-      page.getByText("Enter a valid email address of 254 characters or fewer.")
+      page.getByText("Enter a valid email address.")
         .filter({ visible: true }),
     ).toHaveCount(0);
 
@@ -103,13 +113,13 @@ for (const width of [390, 1440]) {
     await phone.blur();
     await expect(
       page.getByText(
-        "Enter a valid phone number, such as 09123456789 or +639123456789.",
+        "Enter a valid phone number.",
       ).filter({ visible: true }),
     ).toBeVisible();
     await phone.fill("09123456789");
     await expect(
       page.getByText(
-        "Enter a valid phone number, such as 09123456789 or +639123456789.",
+        "Enter a valid phone number.",
       ).filter({ visible: true }),
     ).toHaveCount(0);
 
@@ -137,6 +147,21 @@ for (const width of [390, 1440]) {
     expect(pageWidth).toBeLessThanOrEqual(width);
   });
 }
+
+test("server field errors and unknown failures use safe guest-facing messages", () => {
+  expect(
+    presentGuestFieldErrors({ phone: "A verbose backend message with details." }),
+  ).toEqual({ phone: "Enter a valid phone number." });
+  expect(guestValidationMessage("terms_accepted")).toBe(
+    "Please review and accept the required terms.",
+  );
+  expect(presentServerErrorMessage("VALIDATION_ERROR")).toBe(
+    "Please check the highlighted fields.",
+  );
+  const unknown = presentServerErrorMessage("INTERNAL_ERROR");
+  expect(unknown).toBe("We couldn't complete your request. Please try again.");
+  expect(unknown).not.toContain("INTERNAL_ERROR");
+});
 
 test("configured party fees are used for both villas and invalid settings fail closed", () => {
   const amount = getConfiguredPartyFee(7200);

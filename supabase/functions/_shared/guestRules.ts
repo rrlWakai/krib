@@ -18,16 +18,16 @@ export interface GuestValidationOptions {
 }
 
 const FIELD_MESSAGES: Record<GuestField, string> = {
-  full_name: 'Enter a name with 2 to 100 letters, spaces, periods, apostrophes, or hyphens.',
-  email: 'Enter a valid email address of 254 characters or fewer.',
-  phone: 'Enter a valid phone number, such as 09123456789 or +639123456789.',
-  adults: 'Adults must be a whole number of at least 1.',
-  children: 'Children must be a whole number of 0 or more.',
-  infants: 'Infants must be a whole number of 0 or more.',
-  pets: 'Pets must be a whole number from 0 to 2.',
-  special_requests: 'Special requests must be 1,000 characters or fewer.',
-  arrival_datetime: 'Choose a valid arrival date and time in the future.',
-  arrival_date: 'Choose a valid arrival date and time in the future.',
+  full_name: 'Enter a valid full name.',
+  email: 'Enter a valid email address.',
+  phone: 'Enter a valid phone number.',
+  adults: 'Select at least one adult.',
+  children: 'Enter a valid number of children.',
+  infants: 'Enter a valid number of infants.',
+  pets: 'Choose between 0 and 2 pets.',
+  special_requests: 'Keep special requests to 1,000 characters or fewer.',
+  arrival_datetime: 'Please select a valid future arrival date.',
+  arrival_date: 'Please select a valid future arrival date.',
 }
 
 const NAME_PATTERN = /^[\p{L}\p{M} .'-]+$/u

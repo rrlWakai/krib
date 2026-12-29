@@ -22,6 +22,8 @@ import { createReservation } from "../../services/api/reservations";
 import type { GuestField } from "../../../supabase/functions/_shared/guestRules";
 import {
   presentGuestFieldErrors,
+  guestValidationMessage,
+  presentServerErrorMessage,
   validateGuestFieldsForDisplay,
 } from "../../lib/guestValidationMessages";
 import { ValidatedField } from "./ValidatedField";
@@ -408,7 +410,7 @@ export function BookingExperience({
         ),
       );
       if (!consentAccepted)
-        errs.consent = "Please accept the Terms and Conditions to continue.";
+        errs.consent = guestValidationMessage("consent");
     }
     setErrors(errs);
     if (Object.keys(errs).length > 0) {
@@ -535,7 +537,7 @@ export function BookingExperience({
       submitLockRef.current = false;
       setSubmitState("idle");
       setSubmitError(
-        "Unable to verify availability. Please check your connection and try again.",
+        "We couldn't check availability. Please try again.",
       );
       return;
     }
@@ -560,7 +562,7 @@ export function BookingExperience({
     } catch {
       submitLockRef.current = false;
       setSubmitState("idle");
-      setSubmitError("Unable to submit your reservation. Please try again.");
+      setSubmitError("We couldn't submit your reservation. Please try again.");
       return;
     }
     const { data, error } = response;
@@ -583,8 +585,10 @@ export function BookingExperience({
         await refreshAvailability();
       } else {
         setSubmitError(
-          error?.message ??
-            "Unable to submit your reservation. Please try again.",
+          presentServerErrorMessage(
+            error?.code,
+            "We couldn't submit your reservation. Please try again.",
+          ),
         );
       }
       setTimeout(() => {
