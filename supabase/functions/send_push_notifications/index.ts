@@ -2,6 +2,7 @@ import { handleCors, corsHeaders } from '../_shared/cors.ts'
 import { methodNotAllowed, internalError, unauthorized, validationError } from '../_shared/errors.ts'
 import { getAdminClient } from '../_shared/adminClient.ts'
 import { isUuid } from '../_shared/reservations.ts'
+import { getDefaultSecretKey, isAuthorizedPushRequest } from '../_shared/secretKeys.ts'
 import {
   ApplicationServer,
   importVapidKeys,
@@ -32,12 +33,11 @@ Deno.serve(async (req: Request) => {
 
   try {
     const parsed = await req.json().catch(() => null)
-    // Authorization: only the service role (internal Edge Function
-    // invocation) may trigger push sending.
-    const authHeader = req.headers.get('Authorization') ?? ''
-    const token = authHeader.replace(/^Bearer\s+/i, '').trim()
-    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
-    if (!token || token !== serviceRoleKey) {
+    // Accept the new API-key header and the legacy Bearer during the
+    // coordinated sender transition. Remove the legacy path after rollout.
+    const secretKey = getDefaultSecretKey()
+    const legacyServiceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
+    if (!isAuthorizedPushRequest(req, secretKey, legacyServiceRoleKey)) {
       return unauthorized('Unauthorized')
     }
 

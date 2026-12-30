@@ -1,7 +1,9 @@
 import { handleCors, corsHeaders } from '../_shared/cors.ts'
 import { badRequest, methodNotAllowed, internalError, validationError } from '../_shared/errors.ts'
 import { getAdminClient } from '../_shared/adminClient.ts'
+import { createSecretKeyHeaders, getDefaultSecretKey } from '../_shared/secretKeys.ts'
 import { getOrCreateGuestId, writeAudit } from '../_shared/reservations.ts'
+import { capturedContactSnapshot } from '../_shared/contactSnapshots.ts'
 import { readSmsSettings, sendSms, ownerNewReservationMessage } from '../_shared/sms.ts'
 import {
   normalizeGuestContact,
@@ -141,10 +143,7 @@ Deno.serve(async (req: Request) => {
         reference_code: '',
         villa_id: villa.id,
         guest_id: guestResult.id,
-        guest_full_name: contact.full_name,
-        guest_email: contact.email,
-        guest_phone: contact.phone,
-        guest_contact_snapshot_source: 'captured_at_booking',
+        ...capturedContactSnapshot(contact),
         guest_count: guestCount,
         arrival_datetime: arrival.toISOString(),
         checkout_datetime: checkout.toISOString(),
@@ -195,16 +194,15 @@ Deno.serve(async (req: Request) => {
     // Fire-and-forget browser push delivery (async, isolated from success).
     try {
       const supabaseUrl = Deno.env.get('SUPABASE_URL')
-      const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
-      if (supabaseUrl && serviceRoleKey) {
+      if (supabaseUrl) {
+        const secretKey = getDefaultSecretKey()
+        const headers = createSecretKeyHeaders(secretKey)
+        headers.set('Content-Type', 'application/json')
         const pushReq = fetch(
           `${supabaseUrl}/functions/v1/send_push_notifications`,
           {
             method: 'POST',
-            headers: {
-              'Authorization': `Bearer ${serviceRoleKey}`,
-              'Content-Type': 'application/json',
-            },
+            headers,
             body: JSON.stringify({
               type: 'new_reservation',
               reservation_id: reservation.id,

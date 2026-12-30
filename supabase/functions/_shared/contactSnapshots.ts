@@ -27,6 +27,27 @@ export interface ResolvedGuestContact {
   phone: string
 }
 
+export type CapturedContactSnapshot = Pick<
+  ReservationContactSnapshot,
+  | 'guest_full_name'
+  | 'guest_email'
+  | 'guest_phone'
+  | 'guest_contact_snapshot_source'
+>
+
+export function capturedContactSnapshot(contact: {
+  full_name: string
+  email: string
+  phone: string
+}): CapturedContactSnapshot {
+  return {
+    guest_full_name: contact.full_name,
+    guest_email: contact.email,
+    guest_phone: contact.phone,
+    guest_contact_snapshot_source: 'captured_at_booking',
+  }
+}
+
 export function reservationGuestContact(
   reservation: ReservationContactSnapshot,
 ): ResolvedGuestContact {
